@@ -96,6 +96,22 @@ void main() {
       expect(data.groups, ['Rede / Cheia']);
     });
 
+    test('grupo de redes acompanha o novo nome da rede e libera as redes ao desfazer', () {
+      final data = CarteiraData.deserialize(
+          '{"groups":["A / Centro","B"],"peers":[{"id":"123","group":"A / Centro"}]}');
+      data.saveNetworkSection('Sul / 100%', {'A', 'B'});
+      data.renameGroup('A', 'Rede A');
+      data.saveNetworkSection('Plantão', {'Rede A', 'B'}, previous: 'Sul / 100%');
+      final restored = CarteiraData.deserialize(data.serialize());
+      expect(restored.networkSections, {'Plantão': {'Rede A', 'B'}});
+      expect(restored.peerById('123')?.groupName, 'Rede A / Centro');
+      restored.removeGroup('B');
+      expect(restored.networkSections['Plantão'], {'Rede A'});
+      restored.networkSections.remove('Plantão');
+      expect(CarteiraData.deserialize(restored.serialize()).groups,
+          ['Rede A', 'Rede A / Centro']);
+    });
+
     test('deserialize com json inválido retorna carteira vazia', () {
       expect(CarteiraData.deserialize('não é json').peers, isEmpty);
       expect(CarteiraData.deserialize('{"peers": 42}').peers, isEmpty);

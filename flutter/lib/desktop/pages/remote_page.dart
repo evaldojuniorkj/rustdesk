@@ -21,6 +21,7 @@ import '../../models/shortcut_model.dart';
 import '../../common/shared_state.dart';
 import '../../utils/image.dart';
 import '../widgets/remote_toolbar.dart';
+import '../widgets/remote_monitor_tabs.dart';
 import '../widgets/kb_layout_type_chooser.dart';
 import '../widgets/tabbar_widget.dart';
 import 'macos_full_screen_focus_recovery.dart';
@@ -732,7 +733,7 @@ class _RemotePageState extends State<RemotePage>
         );
 
     bodyWidget() {
-      return Stack(
+      final viewer = Stack(
         children: [
           Container(
               color: kColorCanvas,
@@ -797,6 +798,27 @@ class _RemotePageState extends State<RemotePage>
           ),
         ],
       );
+      if (!usesRemoteMonitorTabs(_ffi.connType)) return viewer;
+      return Column(children: [
+        Expanded(child: viewer),
+        Obx(() {
+          final pi = _ffi.ffiModel.pi;
+          if (_ffi.canvasModel.monitorTabsHeight == 0) {
+            return const SizedBox.shrink();
+          }
+          final privacy = PrivacyModeState.find(widget.id).value;
+          final canSwitch = privacy.isEmpty ||
+              allowDisplaySwitchInPrivacyMode(pi, privacy);
+          return RemoteMonitorTabs(
+            count: pi.displays.length,
+            current: CurrentDisplayState.find(widget.id).value,
+            onSelect: canSwitch
+                ? (display) => selectRemoteMonitor(display, _ffi, pi,
+                    updateCursorPos: false)
+                : null,
+          );
+        }),
+      ]);
     }
 
     return Scaffold(

@@ -1679,7 +1679,13 @@ mainSetLocalBoolOption(String key, bool value) async {
 }
 
 bool mainGetLocalBoolOptionSync(String key) {
-  return option2bool(key, bind.mainGetLocalOption(key: key));
+  final value = bind.mainGetLocalOption(key: key);
+  if (key == kOptionOpenNewConnInTabs &&
+      kStartXDevEdition == 'technician' &&
+      value.isEmpty) {
+    return true;
+  }
+  return option2bool(key, value);
 }
 
 bool mainGetPeerBoolOptionSync(String id, String key) {
@@ -3436,6 +3442,21 @@ Future<List<Rect>> getScreenRectList() async {
   return bind.mainCurrentIsWayland()
       ? await getScreenListWayland()
       : await getScreenListNotWayland();
+}
+
+bool usesRemoteMonitorTabs(ConnType? type) =>
+    kStartXDevEdition == 'technician' && isDesktop && !isWeb &&
+    type == ConnType.defaultConn;
+
+void selectRemoteMonitor(int display, FFI ffi, PeerInfo pi,
+    {bool updateCursorPos = true}) {
+  if (isDesktop && !usesRemoteMonitorTabs(ffi.connType) &&
+      pi.isSupportMultiDisplay &&
+      bind.sessionGetDisplaysAsIndividualWindows(sessionId: ffi.sessionId) == 'Y') {
+    openMonitorInNewTabOrWindow(display, ffi.id, pi);
+  } else {
+    openMonitorInTheSameTab(display, ffi, pi, updateCursorPos: updateCursorPos);
+  }
 }
 
 openMonitorInTheSameTab(int i, FFI ffi, PeerInfo pi,

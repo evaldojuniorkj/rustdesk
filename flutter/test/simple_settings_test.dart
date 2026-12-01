@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/simple_settings_page.dart';
 import 'package:flutter_hbb/generated_bridge.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Binding extends Fake implements RustdeskImpl {
+  final localOptions = <String, String>{};
   bool permanentPasswordSet = false;
   bool supportPasswordSet = false;
   final options = <String, String>{
@@ -57,7 +59,14 @@ class _Binding extends Fake implements RustdeskImpl {
       name;
 
   @override
-  String mainGetLocalOption({required String key, dynamic hint}) => '';
+  String mainGetLocalOption({required String key, dynamic hint}) =>
+      localOptions[key] ?? '';
+
+  @override
+  Future<void> mainSetLocalOption(
+      {required String key, required String value, dynamic hint}) async {
+    localOptions[key] = value;
+  }
 
   @override
   String mainGetBuildinOption({required String key, dynamic hint}) => '';
@@ -96,13 +105,30 @@ void main() {
         theme: MyTheme.lightTheme,
         home: Scaffold(
             body: SimpleSettingsView(key: UniqueKey(), onAdvanced: () {}))));
-    await tester.tap(find.text(tab));
+    await tester.tap(find.widgetWithText(ListTile, tab));
     await tester.pumpAndSettle();
   }
 
   bool switchValue(WidgetTester tester, String label) => tester
       .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, label))
       .value;
+
+  testWidgets('abas usam o padrão da edição e respeitam a escolha salva',
+      (tester) async {
+    const label = 'Abrir sessões em abas';
+    addTearDown(binding.localOptions.clear);
+    await openTab(tester, 'Geral');
+    final initial = kStartXDevEdition == 'technician';
+    expect(switchValue(tester, label), initial);
+    for (final enabled in [!initial, initial]) {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(binding.localOptions[kOptionOpenNewConnInTabs],
+          enabled ? 'Y' : 'N');
+      await openTab(tester, 'Geral');
+      expect(switchValue(tester, label), enabled);
+    }
+  });
 
   testWidgets('acesso não supervisionado segue a senha permanente',
       (tester) async {

@@ -2416,11 +2416,12 @@ pub(super) mod async_tasks {
         Ok(())
     }
 
-    fn handle_query_onlines(onlines: Vec<String>, offlines: Vec<String>) {
+    fn handle_query_onlines(onlines: Vec<String>, offlines: Vec<String>, confirmed: bool) {
         let data = HashMap::from([
             ("name", "callback_query_onlines".to_owned()),
             ("onlines", onlines.join(",")),
             ("offlines", offlines.join(",")),
+            ("confirmed", confirmed.to_string()),
         ]);
         let _res = super::push_global_event(
             super::APP_TYPE_MAIN,

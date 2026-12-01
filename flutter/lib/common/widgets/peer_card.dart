@@ -874,7 +874,9 @@ abstract class BasePeerCard extends StatelessWidget {
             oldName: oldName,
             onSubmit: (String newName) async {
               if (newName != oldName) {
-                if (tab == PeerTabIndex.ab) {
+                if (tab == PeerTabIndex.carteira) {
+                  await gFFI.carteiraModel.renamePeer(id, newName);
+                } else if (tab == PeerTabIndex.ab) {
                   await gFFI.abModel.changeAlias(id: id, alias: newName);
                   await bind.mainSetPeerAlias(id: id, alias: newName);
                 } else {
@@ -1680,6 +1682,7 @@ class CarteiraPeerCard extends BasePeerCard {
       BuildContext context) async {
     final menuItems = await _buildConnectionMenuItems(context);
     menuItems.add(MenuEntryDivider());
+    menuItems.add(_renameAction(peer.id));
     if (await bind.mainPeerHasPassword(id: peer.id)) {
       menuItems.add(_unrememberPasswordAction(peer.id));
     }
@@ -1688,6 +1691,9 @@ class CarteiraPeerCard extends BasePeerCard {
     menuItems.add(_removeAction(peer.id));
     return menuItems;
   }
+
+  @override
+  Future<String> _getAlias(String id) async => peer.alias;
 
   @protected
   @override

@@ -335,18 +335,6 @@ void registerSessionShortcutActions(
     });
   }
 
-  void openDisplay(int display, PeerInfo pi, {bool updateCursorPos = true}) {
-    if (isDesktop &&
-        pi.isSupportMultiDisplay &&
-        bind.sessionGetDisplaysAsIndividualWindows(sessionId: sessionId) ==
-            'Y') {
-      openMonitorInNewTabOrWindow(display, ffi.id, pi);
-    } else {
-      openMonitorInTheSameTab(display, ffi, pi,
-          updateCursorPos: updateCursorPos);
-    }
-  }
-
   // Switch Display Next / Prev — requires the peer to have at least 2
   // displays. From the "All displays" merged view, Next jumps to display 0
   // and Prev to the last display, so the user can always escape the merged
@@ -367,7 +355,7 @@ void registerSessionShortcutActions(
     } else {
       next = ((current + delta) % count + count) % count;
     }
-    openDisplay(next, pi, updateCursorPos: isMobile);
+    selectRemoteMonitor(next, ffi, pi, updateCursorPos: isMobile);
   }
 
   ffi.shortcutModel.register(kShortcutActionSwitchDisplayNext, () {
@@ -399,7 +387,7 @@ void registerSessionShortcutActions(
     }
     if (!pi.isSupportMultiDisplay || pi.displays.length <= 1) return;
     if (pi.currentDisplay == kAllDisplayValue) return;
-    openDisplay(kAllDisplayValue, pi);
+    selectRemoteMonitor(kAllDisplayValue, ffi, pi);
   });
 
   // Switch tab next / prev — desktop only. The remote-screen tabs live in

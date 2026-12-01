@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
@@ -59,6 +60,7 @@ class RustDeskMultiWindowManager {
 
   final Set<int> _inactiveWindows = {};
   final Set<int> _activeWindows = {};
+  final _pendingTabRequests = <WindowType, Completer<void>>{};
   final List<AsyncCallback> _windowActiveCallbacks = List.empty(growable: true);
   final List<int> _remoteDesktopWindows = List.empty(growable: true);
   final List<int> _fileTransferWindows = List.empty(growable: true);
@@ -189,12 +191,24 @@ class RustDeskMultiWindowManager {
     Rect? screenRect,
   }) async {
     if (openInTabs) {
-      if (windows.isEmpty) {
-        final windowId = await newSessionWindow(
-            type, remoteId, msg, windows, screenRect != null);
-        return MultiWindowCallResult(windowId, null);
-      } else {
-        return call(type, methodName, msg);
+      // Two clicks can arrive while the native viewer is still being created.
+      // Dispatch in order so that later sessions use the registered window.
+      final previous = _pendingTabRequests[type];
+      final finished = Completer<void>();
+      _pendingTabRequests[type] = finished;
+      try {
+        if (previous != null) await previous.future;
+        if (windows.isEmpty) {
+          final windowId = await newSessionWindow(
+              type, remoteId, msg, windows, screenRect != null);
+          return MultiWindowCallResult(windowId, null);
+        }
+        return await call(type, methodName, msg);
+      } finally {
+        if (_pendingTabRequests[type] == finished) {
+          _pendingTabRequests.remove(type);
+        }
+        finished.complete();
       }
     } else {
       if (_inactiveWindows.isNotEmpty) {

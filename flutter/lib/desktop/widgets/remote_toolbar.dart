@@ -1008,14 +1008,7 @@ class _MonitorCycle {
     if (t < 2) return;
     final from = _inRange ? _current : -1;
     final target = (from + 1) % t;
-    final isChooseDisplayToOpenInNewWindow = _pi.isSupportMultiDisplay &&
-        bind.sessionGetDisplaysAsIndividualWindows(sessionId: ffi.sessionId) ==
-            'Y';
-    if (isChooseDisplayToOpenInNewWindow) {
-      openMonitorInNewTabOrWindow(target, ffi.id, _pi);
-    } else {
-      openMonitorInTheSameTab(target, ffi, _pi, updateCursorPos: false);
-    }
+    selectRemoteMonitor(target, ffi, _pi, updateCursorPos: false);
   }
 }
 
@@ -1130,8 +1123,10 @@ class _MonitorMenu extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Row(children: buildMonitorList(context, false)),
-        supportIndividualWindows ? Divider() : Offstage(),
-        supportIndividualWindows ? chooseDisplayBehavior() : Offstage(),
+        if (supportIndividualWindows && !usesRemoteMonitorTabs(ffi.connType)) ...[
+          Divider(),
+          chooseDisplayBehavior(),
+        ],
       ],
     );
   }
@@ -1301,15 +1296,7 @@ class _MonitorMenu extends StatelessWidget {
     }
     RxInt display = CurrentDisplayState.find(id);
     if (display.value != i) {
-      final isChooseDisplayToOpenInNewWindow = pi.isSupportMultiDisplay &&
-          bind.sessionGetDisplaysAsIndividualWindows(
-                  sessionId: ffi.sessionId) ==
-              'Y';
-      if (isChooseDisplayToOpenInNewWindow) {
-        openMonitorInNewTabOrWindow(i, ffi.id, pi);
-      } else {
-        openMonitorInTheSameTab(i, ffi, pi, updateCursorPos: !isMulti);
-      }
+      selectRemoteMonitor(i, ffi, pi, updateCursorPos: !isMulti);
     }
   }
 }
@@ -1566,6 +1553,7 @@ class ScreenAdjustor {
         horizontalEdges = CanvasModel.leftToEdge + CanvasModel.rightToEdge;
         verticalEdges = CanvasModel.topToEdge + CanvasModel.bottomToEdge;
       }
+      verticalEdges += canvasModel.monitorTabsHeight;
       final width = (canvasModel.getDisplayWidth() * canvasModel.scale +
                   horizontalEdges) *
               scale +

@@ -37,6 +37,20 @@ class CarteiraData {
   /// Groups created on their own (a network or a branch with no device yet);
   /// the others exist only while a device is in them.
   final Set<String> createdGroups = {};
+  final Map<String, Set<String>> networkSections = {};
+
+  void saveNetworkSection(String name, Set<String> networks, {String? previous}) {
+    if (name.isEmpty || (name != previous && networkSections.containsKey(name))) return;
+    final roots = groups.map((path) => path.split(carteiraGroupSeparator).first).toSet();
+    final selected = networks.intersection(roots);
+    networkSections.remove(previous);
+    for (final members in networkSections.values) {
+      members.removeAll(selected);
+    }
+    networkSections[name] = selected;
+    // An assigned network remains a folder even when its last device is moved.
+    createdGroups.addAll(selected);
+  }
 
   List<String> get groups {
     final names = {
@@ -55,6 +69,9 @@ class CarteiraData {
   void removeGroup(String path) {
     if (peers.any((p) => carteiraGroupContains(path, p.groupName))) return;
     createdGroups.removeWhere((g) => carteiraGroupContains(path, g));
+    for (final members in networkSections.values) {
+      members.remove(path);
+    }
   }
 
   List<CarteiraPeer> peersInGroup(String group) =>
@@ -97,32 +114,100 @@ class CarteiraData {
     createdGroups
       ..clear()
       ..addAll(created);
+    if (oldName == newName) return;
+    final alreadyAssigned = networkSections.values.any((members) => members.contains(newName));
+    for (final members in networkSections.values) {
+      if (members.remove(oldName) && !alreadyAssigned) members.add(newName);
+    }
   }
 
+  Map<String, List<String>> get _sectionNames => {
+        for (final entry in networkSections.entries) entry.key: entry.value.toList(),
+      };
+
   String serialize() => jsonEncode({
-        'peers': peers.map((p) => p.toJson()).toList(),
+        'peers': peers.map((peer) => peer.toJson()).toList(),
         'groups': createdGroups.toList(),
+        if (networkSections.isNotEmpty) 'sections': _sectionNames,
       });
 
+  // The existing server round-trips a list of unique strings of at most 120
+  // characters. Reserve versioned records for layout, leaving every device's
+  // network/branch path (which may itself be 120 characters) untouched.
+  static const _sectionPrefix = '/secoes/v1/';
+  static final _sectionRecord = RegExp(r'^/secoes/v1/(\d+)/(\d+)/([A-Za-z0-9_=-]+)$');
+  List<String> get serverGroups {
+    final result = createdGroups.toList();
+    if (networkSections.isEmpty) return result;
+    final layout = base64Url.encode(utf8.encode(jsonEncode(_sectionNames)));
+    const size = 96;
+    final count = (layout.length + size - 1) ~/ size;
+    for (var index = 0; index < count; index++) {
+      final end = ((index + 1) * size).clamp(0, layout.length);
+      result.add('$_sectionPrefix$count/$index/${layout.substring(index * size, end)}');
+    }
+    return result;
+  }
+
+  static CarteiraData fromServer(List<dynamic> devices, List<dynamic> groups) {
+    final folders = groups.whereType<String>().toList();
+    final records = folders.map(_sectionRecord.firstMatch).whereType<RegExpMatch>().toList();
+    final parts = <int, String>{};
+    for (final record in records) {
+      if (int.tryParse(record[1]!) != records.length) break;
+      final index = int.tryParse(record[2]!);
+      if (index == null || index < 0 || index >= records.length) break;
+      parts[index] = record[3]!;
+    }
+    if (parts.isNotEmpty && parts.length == records.length) {
+      try {
+        final encoded = List.generate(parts.length, (i) => parts[i]!).join();
+        final layout = jsonDecode(utf8.decode(base64Url.decode(encoded)));
+        if (layout is Map<String, dynamic> &&
+            layout.values.every((v) => v is List && v.every((n) => n is String))) {
+          return _fromMap({
+            'peers': devices,
+            'groups': folders.where((g) => !_sectionRecord.hasMatch(g)).toList(),
+            'sections': layout,
+          });
+        }
+      } on FormatException {
+        // An unrelated legacy folder sharing the prefix remains visible.
+      }
+    }
+    return _fromMap({'peers': devices, 'groups': folders});
+  }
+
   static CarteiraData deserialize(String json) {
-    final data = CarteiraData();
     try {
       final decoded = jsonDecode(json);
-      if (decoded is! Map) return data;
-      final groups = decoded['groups'];
-      if (groups is List) {
-        for (final group in groups) {
-          if (group is String) data.addGroup(group);
-        }
-      }
-      final list = decoded['peers'];
-      if (list is! List) return data;
+      if (decoded is Map) return _fromMap(decoded);
+    } on FormatException {
+      // Invalid JSON opens an empty wallet.
+    }
+    return CarteiraData();
+  }
+
+  static CarteiraData _fromMap(Map decoded) {
+    final data = CarteiraData();
+    final groups = decoded['groups'];
+    if (groups is List) groups.whereType<String>().forEach(data.addGroup);
+    final list = decoded['peers'];
+    if (list is List) {
       for (final entry in list) {
         final peer = CarteiraPeer.fromJson(entry);
         if (peer != null) data.peers.add(peer);
       }
-    } catch (_) {
-      // invalid json -> empty wallet
+    }
+    final sections = decoded['sections'];
+    if (sections is Map<String, dynamic>) {
+      final roots = data.groups.map((path) => path.split(carteiraGroupSeparator).first).toSet();
+      for (final entry in sections.entries) {
+        final members = entry.value;
+        if (entry.key.isNotEmpty && members is List) {
+          data.networkSections[entry.key] = members.whereType<String>().where(roots.remove).toSet();
+        }
+      }
     }
     return data;
   }

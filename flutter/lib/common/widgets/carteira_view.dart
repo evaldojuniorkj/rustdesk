@@ -12,6 +12,7 @@ import '../../consts.dart';
 import '../../models/platform_model.dart';
 import '../formatter/id_formatter.dart';
 import 'carteira_group_picker.dart';
+import 'carteira_section_dialog.dart';
 import 'dialog.dart';
 import 'peer_card.dart';
 import 'peers_view.dart';
@@ -56,8 +57,16 @@ class _CarteiraBody extends StatefulWidget {
 
 class _CarteiraBodyState extends State<_CarteiraBody> {
   static const _queryInterval = Duration(seconds: 20);
+  static final _addressCharacters = RegExp(r'[@:.,/\\]');
   Timer? _onlineTimer;
-  final _collapsed = <String>{};
+  late final Worker _watchWalletIds;
+  late final _presenceHandler = 'carteira-presence-$hashCode';
+  Set<String> _queriedIds = {};
+  final _presence = <String, ({bool online, int tick})>{};
+  // Network and branch folders start closed. A click opens that folder.
+  // Ungrouped peers and recent/favorite sections start open.
+  final _toggledPaths = <String>{};
+  final _closedSections = <String?>{};
 
   @override
   void initState() {
@@ -65,30 +74,84 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
     final model = gFFI.carteiraModel;
     model.ensureLoaded();
     model.refreshRemote();
-    // Refresh last-known online states from Recent/Favorites.
+    platformFFI.registerEventHandler(
+        'callback_query_onlines', _presenceHandler, _receivePresence);
+    _watchWalletIds = ever(model.peers, (_) => _queryNewIds());
+    gFFI.recentPeersModel.addListener(_queryNewIds);
+    gFFI.favoritePeersModel.addListener(_queryNewIds);
     bind.mainLoadRecentPeers();
     bind.mainLoadFavPeers();
-    _queryOnlines();
-    _onlineTimer = Timer.periodic(_queryInterval, (_) => _queryOnlines());
+    _queryNewIds();
+    _onlineTimer = Timer.periodic(_queryInterval, (timer) {
+      final previous = _presence.length;
+      _presence.removeWhere((_, state) => timer.tick - state.tick > 1);
+      if (_presence.length != previous) setState(() {});
+      _queryOnlines(refresh: true);
+    });
   }
 
   @override
   void dispose() {
     _onlineTimer?.cancel();
+    _watchWalletIds.dispose();
+    gFFI.recentPeersModel.removeListener(_queryNewIds);
+    gFFI.favoritePeersModel.removeListener(_queryNewIds);
+    platformFFI.unregisterEventHandler(
+        'callback_query_onlines', _presenceHandler);
     super.dispose();
   }
 
-  void _queryOnlines() {
+  // The rendezvous service accepts registered IDs. The suffix only selects
+  // relay routing for a connection; addresses and foreign-server IDs cannot
+  // be resolved by the current server's presence query.
+  String? _presenceId(String savedId) {
+    var id = trimID(savedId);
+    if (id.endsWith('/r') || id.endsWith(r'\r')) {
+      id = id.substring(0, id.length - 2);
+    }
+    return id.isEmpty || id.contains(_addressCharacters) ? null : id;
+  }
+
+  bool? _isOnline(String id) => _presence[_presenceId(id)]?.online;
+
+  void _queryNewIds() => _queryOnlines(refresh: false);
+
+  void _queryOnlines({required bool refresh}) {
     final ids = {
       ...gFFI.carteiraModel.peers.map((p) => p.id),
       if (widget.showRecentAndFavorites) ...[
         ...gFFI.recentPeersModel.peers.map((p) => p.id),
         ...gFFI.favoritePeersModel.peers.map((p) => p.id),
       ],
-    }.toList(growable: false);
-    if (ids.isNotEmpty) {
-      bind.queryOnlines(ids: ids);
+    }.map(_presenceId).whereType<String>().toSet();
+    final request = refresh ? ids : ids.difference(_queriedIds);
+    _queriedIds = ids;
+    _presence.removeWhere((id, _) => !ids.contains(id));
+    if (request.isNotEmpty) {
+      bind.queryOnlines(ids: request.toList(growable: false));
     }
+  }
+
+  Future<void> _receivePresence(Map<String, dynamic> event) async {
+    bool changed = false;
+    void update(String field, bool online) {
+      // Older cores also put transport failures in "offlines".
+      final confirmed = event['confirmed'] == 'true' ||
+          (event['confirmed'] == null && online);
+      for (final id in (event[field] as String).split(',')) {
+        if (!_queriedIds.contains(id)) continue;
+        final previous = _presence[id]?.online;
+        if (confirmed) {
+          _presence[id] = (online: online, tick: _onlineTimer?.tick ?? 0);
+        } else {
+          _presence.remove(id);
+        }
+        if (previous != _presence[id]?.online) changed = true;
+      }
+    }
+    update('onlines', true);
+    update('offlines', false);
+    if (changed) setState(() {});
   }
 
   @override
@@ -99,8 +162,8 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
       builder: (context, constraints) => ChangeNotifierProvider<Peers>.value(
         value: model.peersModel,
         child: Consumer<Peers>(builder: (context, peersModel, child) {
-          final viewPeers = {for (final p in peersModel.peers) p.id: p};
           return Obx(() {
+            final viewPeers = {for (final p in peersModel.peers) p.id: p};
             final search = peerSearchText.value.trim().toLowerCase();
             bool hit(CarteiraPeer p) =>
                 search.isEmpty ||
@@ -122,29 +185,27 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
             final busy = model.syncing.value;
             final rows = <Widget>[];
             // '' is the ungrouped bucket; it is also the root key of [groups].
-            void addGroup(String path, int depth) {
+            void addGroup(String path, int depth, {bool showAll = false}) {
               final members = model.peers
                   .where((peer) => carteiraGroupContains(path, peer.groupName))
                   .toList();
               // An empty network or branch still shows, unless a search hides it.
               final emptyShown = members.isEmpty &&
                   path.isNotEmpty &&
-                  (search.isEmpty || path.toLowerCase().contains(search));
-              if (!members.any(hit) && !emptyShown) return;
-              final open = search.isNotEmpty || !_collapsed.contains(path);
-              final online = members
-                  .where((peer) => viewPeers[peer.id]?.online == true)
-                  .length;
-              rows.add(_groupRow(
-                  path, depth, online, members.length, open, path.isNotEmpty));
+                  (showAll || search.isEmpty || path.toLowerCase().contains(search));
+              if (!showAll && !members.any(hit) && !emptyShown) return;
+              final toggled = _toggledPaths.contains(path);
+              final open =
+                  search.isNotEmpty || (path.isEmpty ? !toggled : toggled);
+              rows.add(_groupRow(path, depth, members, open));
               if (!open) return;
               if (path.isNotEmpty) {
                 for (final child in groups[path] ?? const <String>{}) {
-                  addGroup(child, depth + 1);
+                  addGroup(child, depth + 1, showAll: showAll);
                 }
               }
               for (final peer in model.peers) {
-                if (peer.groupName == path && hit(peer)) {
+                if (peer.groupName == path && (showAll || hit(peer))) {
                   rows.add(_peerRow(viewPeers[peer.id] ?? model.toViewPeer(peer),
                       depth + 1, compact));
                 }
@@ -158,15 +219,19 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
                   p.alias.toLowerCase().contains(search) ||
                   p.hostname.toLowerCase().contains(search);
               // Section keys start with \u0001 so they never clash with a
-              // group path in [_collapsed].
+              // group path in [_toggledPaths].
               void addSection(String key, String label, IconData icon,
                   List<Peer> peers, PeerTabIndex tab) {
                 final matches = peers.where(hitPeer).toList();
                 if (matches.isEmpty) return;
-                final open = search.isNotEmpty || !_collapsed.contains(key);
-                rows.add(_groupRow(key, 0, peers.where((p) => p.online).length,
-                    peers.length, open, false,
-                    label: label, icon: icon, dropTarget: false));
+                final open = search.isNotEmpty || !_toggledPaths.contains(key);
+                rows.add(_sectionHeader(
+                  label: label,
+                  icon: icon,
+                  ids: peers.map((p) => p.id),
+                  open: open,
+                  onToggle: () => _togglePath(key),
+                ));
                 if (!open) return;
                 for (final peer in matches) {
                   rows.add(_peerRow(peer, 1, compact, tab: tab));
@@ -180,8 +245,58 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
                   Icons.star_border, gFFI.favoritePeersModel.peers,
                   PeerTabIndex.fav);
             }
-            for (final group in groups[''] ?? const <String>{}) {
-              addGroup(group, 0);
+            final roots = groups[''] ?? const <String>{};
+            if (widget.showRecentAndFavorites && model.networkSections.isNotEmpty) {
+              final idsByNetwork = <String, List<String>>{};
+              for (final peer in model.peers) {
+                final root = peer.groupName.split(carteiraGroupSeparator).first;
+                (idsByNetwork[root] ??= []).add(peer.id);
+              }
+
+              void addNetworkSection(String? name, Iterable<String> networks) {
+                final label = name ?? 'Redes sem grupo';
+                final matchesTitle = search.isNotEmpty && label.toLowerCase().contains(search);
+                final open = search.isNotEmpty || !_closedSections.contains(name);
+                final start = rows.length;
+                if (open) {
+                  for (final network in networks) {
+                    addGroup(network, 1, showAll: matchesTitle);
+                  }
+                }
+                if (search.isNotEmpty && !matchesTitle && start == rows.length) return;
+                rows.insert(
+                  start,
+                  _sectionHeader(
+                    label: label,
+                    icon: Icons.hub_outlined,
+                    ids: networks.expand(
+                        (root) => idsByNetwork[root] ?? const <String>[]),
+                    open: open,
+                    onToggle: () => setState(() {
+                      if (!_closedSections.remove(name)) _closedSections.add(name);
+                    }),
+                    trailing: name == null
+                        ? null
+                        : IconButton(
+                            tooltip: 'Editar grupo de redes',
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.edit_outlined, size: 18),
+                            onPressed: () => _editSection(name),
+                          ),
+                  ),
+                );
+              }
+              final sections = model.networkSections.keys.toList()..sort();
+              for (final name in sections) {
+                addNetworkSection(name, roots.where(model.networkSections[name]!.contains));
+              }
+              final assigned = model.networkSections.values.expand((members) => members).toSet();
+              final others = roots.where((network) => !assigned.contains(network));
+              if (others.isNotEmpty) addNetworkSection(null, others);
+            } else {
+              for (final group in roots) {
+                addGroup(group, 0);
+              }
             }
             addGroup('', 0);
 
@@ -274,22 +389,34 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
     );
   }
 
-  Widget _groupRow(String path, int depth, int online, int total, bool open,
-      bool withMenu,
-      {String? label,
-      IconData icon = Icons.folder_outlined,
-      bool dropTarget = true}) {
+  void _togglePath(String path) => setState(() {
+        if (!_toggledPaths.remove(path)) _toggledPaths.add(path);
+      });
+
+  Widget _sectionHeader({
+    required String label,
+    required IconData icon,
+    required Iterable<String> ids,
+    required bool open,
+    required VoidCallback onToggle,
+    int depth = 0,
+    Widget? trailing,
+  }) {
     final primary = Theme.of(context).colorScheme.primary;
-    label ??= path.isEmpty
-        ? translate('Ungrouped')
-        : path.split(carteiraGroupSeparator).last;
-    void toggle() => setState(() {
-          if (!_collapsed.remove(path)) _collapsed.add(path);
-        });
-    final row = Material(
+    final states = ids.map(_isOnline).toList();
+    final total = states.length;
+    final known = states.whereType<bool>().length;
+    final online = states.where((state) => state == true).length;
+    final summary = switch (known) {
+      _ when total == 0 => 'vazia',
+      0 => '—/$total online',
+      _ when known == total => '$online/$total online',
+      _ => '$online online',
+    };
+    return Material(
       color: primary.withOpacity(0.06),
       child: InkWell(
-        onTap: toggle,
+        onTap: onToggle,
         child: Container(
           height: 40,
           padding: EdgeInsets.only(left: depth * 24.0),
@@ -299,7 +426,7 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
               tooltip: label,
               iconSize: 18,
               visualDensity: VisualDensity.compact,
-              onPressed: toggle,
+              onPressed: onToggle,
               icon: AnimatedRotation(
                 turns: open ? 0.25 : 0,
                 duration: const Duration(milliseconds: 180),
@@ -316,17 +443,36 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
                       style: const TextStyle(fontWeight: FontWeight.w600)),
                 ),
                 const SizedBox(width: 8),
-                total == 0
-                    ? _pill('vazia', _muted())
-                    : _pill('$online/$total online', primary),
+                if (known < total)
+                  Tooltip(
+                    message: '${total - known} sem confirmação',
+                    child: _pill(summary, known == 0 ? _muted() : primary),
+                  )
+                else
+                  _pill(summary, total == 0 ? _muted() : primary),
               ]),
             ),
-            if (withMenu) _groupMenu(path, total),
+            if (trailing != null) trailing,
           ]),
         ),
       ),
     );
-    if (!dropTarget) return row;
+  }
+
+  Widget _groupRow(
+      String path, int depth, List<CarteiraPeer> members, bool open) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final row = _sectionHeader(
+      label: path.isEmpty
+          ? translate('Ungrouped')
+          : path.split(carteiraGroupSeparator).last,
+      icon: Icons.folder_outlined,
+      ids: members.map((peer) => peer.id),
+      depth: depth,
+      open: open,
+      onToggle: () => _togglePath(path),
+      trailing: path.isEmpty ? null : _groupMenu(path, members.length),
+    );
     return DragTarget<String>(
       onAcceptWithDetails: (details) => _dropOnGroup(path, details.data),
       builder: (context, candidates, _) => candidates.isEmpty
@@ -472,7 +618,13 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
         },
       ),
     );
-    final statusColor = peer.online ? Colors.green : muted;
+    final online = _isOnline(peer.id);
+    final status = switch (online) {
+      true => 'Online',
+      false => 'Offline',
+      null => 'Sem confirmação',
+    };
+    final statusColor = online == true ? Colors.green : muted;
     final name = peer.alias.isEmpty ? formatID(peer.id) : peer.alias;
     final nameCell = Row(children: [
       SizedBox(width: depth * 24.0 + 8),
@@ -536,15 +688,16 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
           Text(formatID(peer.id)),
           compact
               ? Tooltip(
-                  message: peer.online ? 'Online' : 'Offline',
-                  child: Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                          color: statusColor, shape: BoxShape.circle)),
+                  message: status,
+                  child: online == null
+                      ? Icon(Icons.help_outline, size: 13, color: muted)
+                      : Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                              color: statusColor, shape: BoxShape.circle)),
                 )
-              : _pill(peer.online ? 'Online' : 'Offline', statusColor,
-                  dot: true),
+              : _pill(status, statusColor, dot: true),
           peer.platform.isEmpty
               ? const Text('—')
               : Row(children: [
@@ -621,10 +774,23 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
     );
   }
 
+  void _editSection([String? name]) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => CarteiraSectionDialog(model: gFFI.carteiraModel, previous: name),
+    );
+  }
+
   Widget _buildActions(BuildContext context) {
     return Wrap(
       spacing: 8,
       children: [
+        if (widget.showRecentAndFavorites)
+          OutlinedButton.icon(
+            onPressed: () => _editSection(),
+            icon: const Icon(Icons.view_agenda_outlined, size: 18),
+            label: const Text('Novo grupo de redes'),
+          ),
         OutlinedButton.icon(
           onPressed: () => _newGroupDialog(context),
           icon: const Icon(Icons.create_new_folder_outlined, size: 18),
@@ -713,7 +879,9 @@ void _askMergeLocal() {
 
     return CustomAlertDialog(
       title: const Text('Levar esta carteira para a conta?'),
-      content: Text(count == 1
+      content: Text(model.hasLocalSectionsToMerge
+          ? 'Enviar os dispositivos e os grupos de redes deste computador para a carteira da conta?'
+          : count == 1
           ? '1 dispositivo está salvo só neste computador. Envie para a conta e ele aparece em todos os computadores em que você entrar.'
           : '$count dispositivos estão salvos só neste computador. Envie para a conta e eles aparecem em todos os computadores em que você entrar.'),
       actions: [
@@ -768,7 +936,7 @@ class _StartXLoginDialogState extends State<_StartXLoginDialog> {
     }
     if (mounted && model.account.value != null) {
       Navigator.of(context).pop();
-      if (model.localOnlyCount > 0) _askMergeLocal();
+      if (model.localOnlyCount > 0 || model.hasLocalSectionsToMerge) _askMergeLocal();
     }
   }
 

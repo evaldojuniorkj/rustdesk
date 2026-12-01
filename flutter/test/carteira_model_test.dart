@@ -84,6 +84,26 @@ void main() {
       expect(m.peers, isEmpty);
     });
 
+    test('editar apelido na conta preserva a carteira local do mesmo ID', () async {
+      final model = CarteiraModel(null)..addPeer('1', 'Local', 'Loja A');
+      var remote = {'id': '1', 'alias': 'Antigo', 'group': 'Loja B'};
+      await http.runWithClient(() async {
+        await model.signIn('ana', 'segredo');
+        await model.renamePeer('1', 'Novo');
+        expect(model.peers.single.alias, 'Novo');
+        await model.signOut();
+      }, () => MockClient((req) async {
+            if (req.url.path == '/suporte/entrar') return _login;
+            if (req.url.path == '/suporte/sair') return http.Response('', 204);
+            if (req.method == 'PUT') {
+              remote = Map<String, String>.from(jsonDecode(req.body)['dispositivos'].single);
+            }
+            return _json({'revisao': 1, 'dispositivos': [remote]});
+          }));
+      expect(remote, {'id': '1', 'alias': 'Novo', 'group': 'Loja B'});
+      expect(model.peers.single.alias, 'Local');
+    });
+
     test('login fica salvo e volta numa nova abertura do app', () async {
       final m = CarteiraModel(null);
       await http.runWithClient(
@@ -176,6 +196,57 @@ void main() {
       expect(puts, [
         ['Rede', 'Rede / Centro', 'Rede / Norte']
       ]);
+    });
+
+    test('grupo de redes acompanha a conta e preserva os caminhos das filiais', () async {
+      final longBranch = 'Varejo / '.padRight(120, 'é');
+      final section = 'Clientes / São José, operação de varejo e manutenção 🌎';
+      var remote = <String, dynamic>{
+        'revisao': 1,
+        'grupos': ['Varejo / Centro', 'Escolas', longBranch],
+        'dispositivos': [
+          {'id': '12', 'alias': 'Caixa', 'group': 'Varejo / Centro'},
+          {'id': '34', 'alias': 'Caixa 2', 'group': longBranch},
+        ],
+      };
+      final server = MockClient((req) async {
+        if (req.url.path == '/suporte/entrar') return _login;
+        if (req.method == 'PUT') {
+          final body = jsonDecode(req.body);
+          expect(body['revisao'], remote['revisao']);
+          final groups = (body['grupos'] as List).cast<String>();
+          expect(groups.every((g) => g.runes.length <= 120), isTrue);
+          expect(groups.toSet().length, groups.length);
+          expect(body['dispositivos'][1]['group'], longBranch);
+          remote = {
+            'revisao': (remote['revisao'] as int) + 1,
+            'grupos': groups.reversed.toList(),
+            'dispositivos': body['dispositivos'],
+          };
+        }
+        return _json(remote);
+      });
+      await http.runWithClient(() async {
+        final first = CarteiraModel(null)..ensureLoaded();
+        await first.signIn('ana', 'segredo');
+        await first.saveNetworkSection(section, {'Varejo'});
+        await first.saveNetworkSection('Plantão', {});
+        final other = CarteiraModel(null)..ensureLoaded();
+        await _settle();
+        expect(other.networkSections, {
+          section: {'Varejo'}, 'Plantão': <String>{},
+        });
+        expect(other.groupOf('12'), 'Varejo / Centro');
+        expect(other.groups, containsAll(['Varejo / Centro', 'Escolas']));
+        await other.saveNetworkSection('Plantão', {'Varejo'}, previous: 'Plantão');
+        await first.refreshRemote();
+        expect(first.networkSections[section], isEmpty);
+        expect(first.networkSections['Plantão'], {'Varejo'});
+        await first.removeNetworkSection('Plantão');
+        await other.refreshRemote();
+        expect(other.networkSections.keys, [section]);
+        expect(other.groupOf('12'), 'Varejo / Centro');
+      }, () => server);
     });
 
     test('token recusado pelo servidor sai da conta', () async {

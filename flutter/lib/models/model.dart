@@ -1439,9 +1439,10 @@ class FfiModel with ChangeNotifier {
       final last = lastUserDisplay ?? _pi.currentDisplay;
       pendingMonitorRestore = (!isCache &&
               last != currentDisplay &&
-              bind.sessionGetUseAllMyDisplaysForTheRemoteSession(
+              (usesRemoteMonitorTabs(connType) ||
+                  bind.sessionGetUseAllMyDisplaysForTheRemoteSession(
                       sessionId: sessionId) !=
-                  'Y' &&
+                  'Y') &&
               ((last == kAllDisplayValue && _pi.displays.isNotEmpty) ||
                   (last >= 0 && last < _pi.displays.length)))
           ? last
@@ -1535,6 +1536,7 @@ class FfiModel with ChangeNotifier {
   }
 
   tryUseAllMyDisplaysForTheRemoteSession(String peerId) async {
+    if (usesRemoteMonitorTabs(parent.target?.connType)) return;
     if (bind.sessionGetUseAllMyDisplaysForTheRemoteSession(
             sessionId: sessionId) !=
         'Y') {
@@ -2337,12 +2339,22 @@ class CanvasModel with ChangeNotifier {
   static double get bottomToEdge =>
       isDesktop ? windowBorderWidth + kDragToResizeAreaPadding.bottom : 0;
 
+  double get monitorTabsHeight {
+    final ffi = parent.target;
+    if (ffi == null || !usesRemoteMonitorTabs(ffi.connType)) return 0;
+    final pi = ffi.ffiModel.pi;
+    return pi.isSet.value && pi.displays.length > 1 &&
+            !ffi.inputModel.relativeMouseMode.value
+        ? kRemoteMonitorTabsHeight
+        : 0;
+  }
+
   Size getSize() {
     final mediaData = MediaQueryData.fromView(ui.window);
     final size = mediaData.size;
     // If minimized, w or h may be negative here.
     double w = size.width - leftToEdge - rightToEdge;
-    double h = size.height - topToEdge - bottomToEdge;
+    double h = size.height - topToEdge - bottomToEdge - monitorTabsHeight;
     if (isMobile) {
       // Account for horizontal safe area insets on both orientations.
       w = w - mediaData.padding.left - mediaData.padding.right;

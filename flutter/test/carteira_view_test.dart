@@ -1,13 +1,21 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/carteira_view.dart';
 import 'package:flutter_hbb/common/widgets/peer_card.dart';
 import 'package:flutter_hbb/common/widgets/peers_view.dart';
+import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/generated_bridge.dart';
+import 'package:flutter_hbb/models/carteira_data.dart';
+import 'package:flutter_hbb/models/carteira_model.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/peer_tab_model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:flutter_hbb/utils/multi_window_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
@@ -31,6 +39,21 @@ class _Binding extends Fake implements RustdeskImpl {
 
   @override
   String mainGetLocalOption({required String key, dynamic hint}) => '';
+
+  @override
+  Future<String> mainHandleRelayId({required String id, dynamic hint}) async =>
+      id;
+
+  @override
+  String mainGetPeerOptionSync(
+          {required String id, required String key, dynamic hint}) =>
+      '';
+
+  @override
+  String mainGetPeerSync({required String id, dynamic hint}) => '{"info":{}}';
+
+  @override
+  String mainGetAppNameSync({dynamic hint}) => 'Técnico';
 
   @override
   String mainGetBuildinOption({required String key, dynamic hint}) => '';
@@ -60,6 +83,15 @@ class _Binding extends Fake implements RustdeskImpl {
 
   @override
   Future<bool> mainIsUsingPublicServer({dynamic hint}) async => false;
+
+  @override
+  Future<bool> mainPeerHasPassword({required String id, dynamic hint}) async =>
+      false;
+
+  @override
+  Future<String> mainGetPeerOption(
+          {required String id, required String key, dynamic hint}) async =>
+      '';
 }
 
 void main() {
@@ -78,20 +110,15 @@ void main() {
 
   Future<void> pumpCarteira(WidgetTester tester,
       {bool showRecentAndFavorites = false}) async {
-    final overlayKeyState = OverlayKeyState();
-    gFFI.dialogManager.setOverlayState(overlayKeyState);
+    // The desktop home shows dialogs in the navigator's overlay.
+    gFFI.dialogManager.setOverlayState(OverlayKeyState());
     await tester.pumpWidget(MaterialApp(
+      navigatorKey: globalKey,
       home: ChangeNotifierProvider<PeerTabModel>.value(
         value: gFFI.peerTabModel,
-        child: Overlay(
-          key: overlayKeyState.key,
-          initialEntries: [
-            OverlayEntry(
-                builder: (_) => Scaffold(
-                    body: CarteiraPeersView(
-                        showRecentAndFavorites: showRecentAndFavorites))),
-          ],
-        ),
+        child: Scaffold(
+            body: CarteiraPeersView(
+                showRecentAndFavorites: showRecentAndFavorites)),
       ),
     ));
     await tester.pump();
@@ -99,7 +126,7 @@ void main() {
 
   // The same names also show in the tree behind the dialog.
   Finder menuItem(String text) => find.descendant(
-      of: find.byType(DropdownMenuItem<String>), matching: find.text(text));
+      of: find.byType(MenuItemButton), matching: find.text(text));
 
   Future<void> pickFromDropdown(
       WidgetTester tester, String key, String option) async {
@@ -109,36 +136,221 @@ void main() {
     // A long list scrolls inside the menu.
     await tester.ensureVisible(menuItem(option).last);
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(menuItem(option).last);
-    await tester.pump(const Duration(seconds: 1));
+    expect(menuItem(option).hitTestable(), findsOneWidget);
+    await tester.tap(menuItem(option).hitTestable());
+    await tester.pumpAndSettle();
   }
 
   Future<void> unmount(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox());
   }
 
-  testWidgets('linha mostra status online e sistema desconhecido',
+  Future<void> toggleFolder(WidgetTester tester, String name) async {
+    final arrow = find.byTooltip(name);
+    await tester.ensureVisible(arrow);
+    await tester.tap(arrow);
+    await tester.pumpAndSettle();
+  }
+
+  for (final openingFirstWindow in [false, true]) {
+    testWidgets(
+        'segunda máquina da carteira abre uma aba '
+        '(primeira janela em criação: $openingFirstWindow)', (tester) async {
+      final previousType = desktopType;
+      desktopType = DesktopType.main;
+      addTearDown(() {
+        desktopType = previousType;
+        rustDeskWinManager.clearWindowType(WindowType.RemoteDesktop);
+      });
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const windows = MethodChannel('mixin.one/flutter_multi_window');
+      const messages = MethodChannel('mixin.one/flutter_multi_window_channel');
+      final createdFor = <String>[];
+      final addedTabs = <(int, String)>[];
+      final firstWindow = Completer<int>();
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(windows, (call) async {
+        if (call.method == 'createWindow') {
+          createdFor.add(jsonDecode(call.arguments)['id'] as String);
+          return createdFor.length == 1 ? await firstWindow.future : 2;
+        }
+        return null;
+      });
+      messenger.setMockMethodCallHandler(messages, (call) async {
+        if (call.method == kWindowEventNewRemoteDesktop) {
+          addedTabs.add((
+            call.arguments['targetWindowId'] as int,
+            jsonDecode(call.arguments['arguments'])['id'] as String,
+          ));
+        }
+        return false;
+      });
+      const group = 'Loja de testes de conexão';
+      final model = gFFI.carteiraModel;
+      model.addPeer('100001', 'Caixa A', group);
+      model.addPeer('100002', 'Caixa B', group);
+      await pumpCarteira(tester);
+      await toggleFolder(tester, group);
+      Future<void> connectTo(String alias) async {
+        final row = find
+            .ancestor(of: find.text(alias), matching: find.byType(InkWell))
+            .first;
+        await tester.tap(
+            find.descendant(of: row, matching: find.text('Connect')));
+        await tester.pump(kDoubleTapTimeout);
+        await tester.pump();
+      }
+      await connectTo('Caixa A');
+      if (!openingFirstWindow) {
+        firstWindow.complete(1);
+        await tester.pump();
+      }
+      await connectTo('Caixa B');
+      if (openingFirstWindow) firstWindow.complete(1);
+      await tester.pump();
+      model.removePeer('100001');
+      model.removePeer('100002');
+      model.removeGroup(group);
+      await unmount(tester);
+      expect(createdFor, ['100001']);
+      expect(addedTabs, [(1, '100002')]);
+    }, skip: !isDesktop || kStartXDevEdition != 'technician');
+  }
+
+  testWidgets('menu do dispositivo edita o apelido salvo na carteira',
       (tester) async {
+    const id = 't-rename-1';
+    const group = 'Loja / Filial';
     final model = gFFI.carteiraModel;
-    model.addPeer('t-online-1', 'Caixa Online', 'Loja Online');
+    model.addPeer(id, 'Caixa antigo', group);
+    addTearDown(() => model.removePeer(id));
     await pumpCarteira(tester);
-    expect(find.text('Caixa Online'), findsOneWidget);
-    expect(find.text('Offline'), findsOneWidget);
-    expect(find.text('—'), findsOneWidget);
-    expect(find.text('Online'), findsNothing);
-
-    model.peersModel.peers
-        .firstWhere((p) => p.id == 't-online-1')
-        .online = true;
-    // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
-    model.peersModel.notifyListeners();
-    await tester.pump();
-
-    expect(find.text('Online'), findsOneWidget);
+    await toggleFolder(tester, 'Loja');
+    await toggleFolder(tester, 'Filial');
+    final row = find.ancestor(
+        of: find.text('Caixa antigo'), matching: find.byType(InkWell)).first;
+    await tester.tap(find.descendant(of: row, matching: find.byTooltip('More')));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    expect(find.text('Rename'), findsOneWidget);
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+    final name = find.byType(TextFormField);
+    expect(tester.widget<TextFormField>(name).controller!.text, 'Caixa antigo');
+    await tester.enterText(name, 'Caixa novo');
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('Caixa novo'), findsOneWidget);
+    final saved = CarteiraData.deserialize(binding.options[kOptionCarteiraData]!)
+        .peerById(id)!;
+    expect(saved.alias, 'Caixa novo');
+    expect(saved.groupName, group);
     await unmount(tester);
   });
 
-  testWidgets('árvore mostra empresa e filial, recolhe e a busca reabre',
+  testWidgets('linha acompanha a presença confirmada do ID cadastrado',
+      (tester) async {
+    final model = gFFI.carteiraModel;
+    const savedId = '123 456\u00a0789/r';
+    const queryId = '123456789';
+    await pumpCarteira(tester);
+    model.addPeer(savedId, 'Caixa Online', 'Loja Online');
+    await tester.pump();
+    expect(binding.queriedOnlineIds.expand((ids) => ids), contains(queryId));
+    await toggleFolder(tester, 'Loja Online');
+    expect(find.text('Caixa Online'), findsOneWidget);
+    final row = find
+        .ancestor(of: find.text('Caixa Online'), matching: find.byType(InkWell))
+        .first;
+    Finder cell(String text) =>
+        find.descendant(of: row, matching: find.text(text));
+    expect(cell('Sem confirmação'), findsOneWidget);
+    expect(cell('—'), findsOneWidget);
+
+    Future<void> reply(bool online, {bool confirmed = true}) async {
+      await platformFFI.tryHandle({
+        'name': 'callback_query_onlines',
+        'onlines': online ? queryId : '',
+        'offlines': online ? '' : queryId,
+        'confirmed': confirmed.toString(),
+      });
+      await tester.pump();
+    }
+
+    await reply(true);
+    expect(find.text('1/1 online'), findsOneWidget);
+    model.addGroup('Nova filial');
+    await tester.pump();
+    expect(cell('Online'), findsOneWidget);
+    await reply(false);
+    expect(cell('Offline'), findsOneWidget);
+    await reply(false, confirmed: false);
+    expect(cell('Sem confirmação'), findsOneWidget);
+    await reply(true);
+    await tester.pump(const Duration(seconds: 41));
+    expect(cell('Sem confirmação'), findsOneWidget);
+    model.removePeer(savedId);
+    model.removeGroup('Nova filial');
+    await unmount(tester);
+  });
+
+  testWidgets('grupo de redes reúne filiais e recolhe sem esconder outras redes',
+      (tester) async {
+    final model = gFFI.carteiraModel;
+    gFFI.recentPeersModel.peers = [Peer.fromJson({'id': 't-recent-header'})];
+    addTearDown(() => gFFI.recentPeersModel.peers = []);
+    model.addPeer('section-a', 'Caixa do litoral', 'Rede A / Matriz');
+    model.addPeer('section-b', 'Caixa da serra', 'Rede B');
+    await pumpCarteira(tester, showRecentAndFavorites: true);
+    await tester.tap(find.text('Novo grupo de redes'));
+    await tester.pumpAndSettle();
+    final dialog = find.byType(AlertDialog);
+    await tester.enterText(find.descendant(of: dialog, matching: find.byType(TextField)), 'Litoral');
+    await tester.tap(find.descendant(of: dialog, matching: find.text('Rede A')));
+    await tester.tap(find.text('Salvar'));
+    await tester.pumpAndSettle();
+    final recent = find.text('Recent sessions');
+    for (final label in ['Litoral', 'Redes sem grupo']) {
+      final title = find.text(label);
+      expect(tester.getTopLeft(title).dx, tester.getTopLeft(recent).dx);
+      expect(tester.widget<Text>(title).style, tester.widget<Text>(recent).style);
+      final header = find.ancestor(of: title, matching: find.byType(InkWell)).first;
+      expect(tester.getSize(header).height, 40);
+      expect(find.descendant(of: header, matching: find.text('—/1 online')),
+          findsOneWidget);
+    }
+    expect(find.text('Matriz'), findsNothing);
+    expect(find.text('Caixa da serra'), findsNothing);
+    await toggleFolder(tester, 'Rede A');
+    await toggleFolder(tester, 'Rede B');
+    expect(find.text('Caixa do litoral'), findsNothing);
+    await toggleFolder(tester, 'Matriz');
+    expect(find.text('Caixa do litoral'), findsOneWidget);
+    await tester.tap(find.text('Litoral'));
+    await tester.pumpAndSettle();
+    expect(find.text('Caixa do litoral'), findsNothing);
+    expect(find.text('Caixa da serra'), findsOneWidget);
+    peerSearchText.value = 'Caixa do litoral';
+    await tester.pump();
+    expect(find.text('Caixa do litoral'), findsOneWidget);
+    expect(model.groupOf('section-a'), 'Rede A / Matriz');
+    peerSearchText.value = '';
+    await tester.pump();
+    await tester.tap(find.byTooltip('Editar grupo de redes'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Desfazer grupo'));
+    await tester.pumpAndSettle();
+    expect(find.text('Litoral'), findsNothing);
+    expect(find.text('Caixa do litoral'), findsOneWidget);
+    await unmount(tester);
+    model.removePeer('section-a');
+    model.removePeer('section-b');
+    model.removeGroup('Rede A');
+  });
+
+  testWidgets('redes começam fechadas e a busca preserva a expansão manual',
       (tester) async {
     const longAlias = 'Caixa Sul com um nome bem comprido para cortar';
     final model = gFFI.carteiraModel;
@@ -146,12 +358,18 @@ void main() {
     model.addPeer('t-tree-2', longAlias, 'Grupo Sul');
     await pumpCarteira(tester);
     expect(find.text('Grupo Norte'), findsOneWidget);
+    expect(find.text('Filial Centro'), findsNothing);
+    expect(find.text('Caixa Norte'), findsNothing);
+    expect(find.text(longAlias), findsNothing);
+    await toggleFolder(tester, 'Grupo Norte');
     expect(find.text('Filial Centro'), findsOneWidget);
+    expect(find.text('Caixa Norte'), findsNothing);
+    await toggleFolder(tester, 'Filial Centro');
     expect(find.text('Caixa Norte'), findsOneWidget);
-    expect(find.text(longAlias), findsOneWidget);
+    expect(find.text(longAlias), findsNothing);
 
-    await tester.tap(find.byTooltip('Grupo Norte'));
-    await tester.pump();
+    await toggleFolder(tester, 'Grupo Sul');
+    await toggleFolder(tester, 'Grupo Norte');
     expect(find.text('Filial Centro'), findsNothing);
     expect(find.text('Caixa Norte'), findsNothing);
     expect(find.text(longAlias), findsOneWidget);
@@ -160,6 +378,10 @@ void main() {
     await tester.pump();
     expect(find.text('Caixa Norte'), findsOneWidget);
     expect(find.text(longAlias), findsNothing);
+    peerSearchText.value = '';
+    await tester.pump();
+    expect(find.text('Caixa Norte'), findsNothing);
+    expect(find.text(longAlias), findsOneWidget);
     await unmount(tester);
   });
 
@@ -189,11 +411,11 @@ void main() {
     await unmount(tester);
   });
 
-  testWidgets('Adicionar à carteira pergunta o grupo e já coloca nele',
+  testWidgets('Adicionar à carteira cria rede e filial e permite mover depois',
       (tester) async {
     await pumpCarteira(tester);
-    showCarteiraGroupDialog(
-        Peer.fromJson({'id': 't-add-1', 'alias': 'Caixa Nova'}));
+    final peer = Peer.fromJson({'id': 't-add-1', 'alias': 'Caixa Nova'});
+    showCarteiraGroupDialog(peer);
     await tester.pump();
     expect(find.text('Add to wallet'), findsOneWidget);
 
@@ -207,6 +429,13 @@ void main() {
     await tester.pump();
     expect(gFFI.carteiraModel.contains('t-add-1'), isTrue);
     expect(gFFI.carteiraModel.groupOf('t-add-1'), 'Cliente Novo / Matriz');
+    showCarteiraGroupDialog(peer);
+    await tester.pump();
+    expect(find.text('Move to group'), findsOneWidget);
+    await pickFromDropdown(tester, 'carteira-filial', 'Direto na rede');
+    await tester.tap(find.text('OK'));
+    await tester.pump();
+    expect(gFFI.carteiraModel.groupOf('t-add-1'), 'Cliente Novo');
     await tester.pump(const Duration(milliseconds: 500));
     await unmount(tester);
   });
@@ -220,6 +449,7 @@ void main() {
     model.addPeer('t-dnd-1', 'Caixa Arrastada', 'Grupo Origem');
     model.addPeer('t-dnd-2', 'Caixa Destino', 'Grupo Destino');
     await pumpCarteira(tester);
+    await toggleFolder(tester, 'Grupo Origem');
 
     final gesture = await tester.startGesture(
         tester.getCenter(find.text('Caixa Arrastada')),
@@ -244,6 +474,7 @@ void main() {
     model.addPeer('t-btn-1', 'Caixa do Botão', 'Grupo Botão');
     model.addPeer('t-btn-2', 'Caixa Alvo', 'Grupo Alvo');
     await pumpCarteira(tester);
+    await toggleFolder(tester, 'Grupo Botão');
 
     final row = find
         .ancestor(of: find.text('Caixa do Botão'), matching: find.byType(InkWell))
@@ -292,6 +523,7 @@ void main() {
         find.widgetWithText(TextField, 'Filial 1'), 'Filial Vazia');
     await tester.tap(find.text('OK'));
     await tester.pump();
+    await toggleFolder(tester, 'Rede Sem Máquina');
     expect(find.text('Filial Vazia'), findsOneWidget);
     expect(gFFI.carteiraModel.groups,
         contains('Rede Sem Máquina / Filial Vazia'));
@@ -333,6 +565,8 @@ void main() {
     expect(
         gFFI.carteiraModel.groups.where((g) => g.startsWith('Rede Várias')),
         ['Rede Várias', 'Rede Várias / Centro', 'Rede Várias / Norte']);
+    expect(find.text('Centro'), findsNothing);
+    await toggleFolder(tester, 'Rede Várias');
     expect(find.text('Centro'), findsOneWidget);
     expect(find.text('Norte'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 500));
@@ -347,6 +581,8 @@ void main() {
     gFFI.carteiraModel
         .addPeer('t-phone-1', 'Caixa do celular', 'Empresa Celular / Filial');
     await pumpCarteira(tester);
+    await toggleFolder(tester, 'Empresa Celular');
+    await toggleFolder(tester, 'Filial');
     expect(tester.takeException(), isNull);
     expect(tester.getSize(find.text('Caixa do celular')).width,
         greaterThan(40));
@@ -358,6 +594,7 @@ void main() {
     final model = gFFI.carteiraModel;
     model.addPeer('t-search-1', 'Caixa Busca', 'Grupo Busca');
     await pumpCarteira(tester);
+    await toggleFolder(tester, 'Grupo Busca');
     expect(find.text('Caixa Busca'), findsOneWidget);
 
     peerSearchText.value = 'zzz-sem-match';
@@ -371,6 +608,7 @@ void main() {
       (tester) async {
     final model = gFFI.carteiraModel;
     model.addPeer('t-auto-1', 'Caixa Auto', 'Padaria Sugestao / Centro');
+    model.addGroup('Padaria Sugestao / Bairro');
     model.addGroup('Outra Rede / Filial Alheia');
     await pumpCarteira(tester);
 
@@ -387,8 +625,9 @@ void main() {
     expect(menuItem('Filial Alheia'), findsNothing);
     await tester.ensureVisible(menuItem('Centro').last);
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(menuItem('Centro').last);
-    await tester.pump(const Duration(seconds: 1));
+    expect(menuItem('Centro').hitTestable(), findsOneWidget);
+    await tester.tap(menuItem('Centro').hitTestable());
+    await tester.pumpAndSettle();
     await tester.tap(find.text('OK'));
     await tester.pump();
     expect(model.groupOf('t-auto-2'), 'Padaria Sugestao / Centro');

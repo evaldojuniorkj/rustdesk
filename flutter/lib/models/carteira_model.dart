@@ -26,6 +26,7 @@ class CarteiraModel {
 
   final peers = <CarteiraPeer>[].obs;
   final groups = <String>[].obs;
+  final networkSections = <String, Set<String>>{}.obs;
 
   late final Peers peersModel;
 
@@ -68,6 +69,9 @@ class CarteiraModel {
         throw const FormatException('A carteira mudou em outro computador. Atualize e tente novamente.');
       }
       if (response.statusCode == 400) {
+        if (path == '/suporte/carteira') {
+          throw const FormatException('A carteira excede os limites aceitos pelo servidor. Confira os nomes e a quantidade de dispositivos e grupos.');
+        }
         throw const FormatException('Confira o e-mail e use uma senha de pelo menos 8 caracteres.');
       }
       if (response.statusCode == 429) {
@@ -100,8 +104,7 @@ class CarteiraModel {
   void _applyRemote(Map<String, dynamic> remote) {
     final revision = remote['revisao'] as int;
     final devices = remote['dispositivos'] as List<dynamic>;
-    _data = CarteiraData.deserialize(
-        jsonEncode({'peers': devices, 'groups': remote['grupos'] ?? []}));
+    _data = CarteiraData.fromServer(devices, remote['grupos'] ?? []);
     _revision = revision;
     _syncObs();
   }
@@ -169,7 +172,7 @@ class CarteiraModel {
           body: {
             'revisao': _revision,
             'dispositivos': edited.peers.map((peer) => peer.toJson()).toList(),
-            'grupos': edited.createdGroups.toList(),
+            'grupos': edited.serverGroups,
           });
       _applyRemote(result);
     });
@@ -229,11 +232,19 @@ class CarteiraModel {
           }
         }
         _local.createdGroups.forEach(data.addGroup);
+        final assigned = data.networkSections.values.expand((names) => names).toSet();
+        for (final entry in _local.networkSections.entries) {
+          final members = data.networkSections.putIfAbsent(entry.key, () => {});
+          members.addAll(entry.value.where(assigned.add));
+        }
       });
 
   void _syncObs() {
     peers.value = List.of(_data.peers);
     groups.value = _data.groups;
+    networkSections.assignAll({
+      for (final entry in _data.networkSections.entries) entry.key: {...entry.value},
+    });
     peersModel.peers = _data.peers.map(toViewPeer).toList();
   }
 
@@ -260,6 +271,9 @@ class CarteiraModel {
 
   void removePeer(String id) => _change((data) => data.removePeer(id));
 
+  Future<void> renamePeer(String id, String alias) =>
+      _change((data) => data.peerById(id)?.alias = alias);
+
   void moveToGroup(String id, String groupName,
           {List<String> newGroups = const []}) =>
       _change((data) {
@@ -277,6 +291,19 @@ class CarteiraModel {
       _change((data) => paths.forEach(data.addGroup));
 
   void removeGroup(String path) => _change((data) => data.removeGroup(path));
+
+  Future<void> saveNetworkSection(String name, Set<String> networks, {String? previous}) =>
+      _change((data) => data.saveNetworkSection(name, networks, previous: previous));
+
+  Future<void> removeNetworkSection(String name) =>
+      _change((data) => data.networkSections.remove(name));
+
+  bool get hasLocalSectionsToMerge {
+    final assigned = _data.networkSections.values.expand((names) => names).toSet();
+    return _local.networkSections.entries.any((entry) =>
+        !_data.networkSections.containsKey(entry.key) ||
+        entry.value.any((name) => !assigned.contains(name)));
+  }
 
   bool contains(String id) {
     ensureLoaded();

@@ -85,23 +85,30 @@ class _CarteiraGroupPickerState extends State<CarteiraGroupPicker> {
     final branches = choice.network == _new
         ? const <String>[]
         : carteiraBranches(widget.groups, choice.network);
-    DropdownMenuItem<String> item(String value, String label) =>
-        DropdownMenuItem(value: value, child: Text(label, overflow: TextOverflow.ellipsis));
+    DropdownMenuEntry<String> item(String value, String label) =>
+        DropdownMenuEntry(
+          value: value,
+          label: label,
+          labelWidget: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+        );
     return Column(
       mainAxisSize: MainAxisSize.min,
       spacing: 16,
       children: [
-        DropdownButtonFormField<String>(
+        // Anchored menus open above the dialog's overlay entry.
+        DropdownMenu<String>(
           key: const Key('carteira-rede'),
-          initialValue: choice.network,
-          isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Rede'),
-          items: [
+          initialSelection: choice.network,
+          selectOnly: true,
+          expandedInsets: EdgeInsets.zero,
+          inputDecorationTheme: Theme.of(context).inputDecorationTheme,
+          label: const Text('Rede'),
+          dropdownMenuEntries: [
             for (final n in networks) item(n, n),
             item(_none, 'Sem rede'),
             item(_new, '+ Nova rede…'),
           ],
-          onChanged: (value) => setState(() {
+          onSelected: (value) => setState(() {
             choice.network = value ?? _none;
             final first = carteiraBranches(widget.groups, choice.network);
             choice.branch = first.isEmpty ? _none : first.first;
@@ -116,18 +123,20 @@ class _CarteiraGroupPickerState extends State<CarteiraGroupPicker> {
         if (choice.network != _none)
           KeyedSubtree(
             key: const Key('carteira-filial'),
-            child: DropdownButtonFormField<String>(
+            child: DropdownMenu<String>(
               // A new key per network resets the field to the new branch list.
               key: ValueKey('carteira-filial-${choice.network}'),
-              initialValue: choice.branch,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Filial'),
-              items: [
+              initialSelection: choice.branch,
+              selectOnly: true,
+              expandedInsets: EdgeInsets.zero,
+              inputDecorationTheme: Theme.of(context).inputDecorationTheme,
+              label: const Text('Filial'),
+              dropdownMenuEntries: [
                 for (final b in branches) item(b, b),
                 item(_none, 'Direto na rede'),
                 item(_new, '+ Nova filial…'),
               ],
-              onChanged: (value) =>
+              onSelected: (value) =>
                   setState(() => choice.branch = value ?? _none),
             ),
           ),

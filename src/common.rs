@@ -1256,7 +1256,56 @@ pub fn get_full_name() -> String {
 }
 
 pub fn is_setup(name: &str) -> bool {
-    !config::is_disable_installation() && name.to_lowercase().ends_with("install.exe")
+    !config::is_disable_installation() && is_install_exe_name(name)
+}
+
+// The installer is picked by its file name: a name ending in `install.exe` runs the setup.
+// A browser adds " (1)" when the same file is downloaded twice, which must not stop it.
+// Note: must be kept in sync with `is_install_exe_name` in `libs/portable/src/main.rs`.
+fn is_install_exe_name(exe: &str) -> bool {
+    let file = exe.replace('\\', "/");
+    let file = file.rsplit('/').next().unwrap_or("").to_lowercase();
+    let Some(stem) = file.strip_suffix(".exe") else {
+        return false;
+    };
+    strip_download_suffix(stem.trim_end()).ends_with("install")
+}
+
+// "rustdesk-1.5.3-install (1)" -> "rustdesk-1.5.3-install"
+fn strip_download_suffix(stem: &str) -> &str {
+    if let Some(inner) = stem.strip_suffix(')') {
+        if let Some(open) = inner.rfind(" (") {
+            let digits = &inner[open + 2..];
+            if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+                return &stem[..open];
+            }
+        }
+    }
+    stem
+}
+
+#[cfg(test)]
+mod install_name_tests {
+    use super::{is_install_exe_name, strip_download_suffix};
+
+    #[test]
+    fn detects_installer_names() {
+        assert!(is_install_exe_name("C:\\Users\\x\\Downloads\\rustdesk-1.5.3-install.exe"));
+        assert!(is_install_exe_name("rustdesk-1.5.3-install (1).exe"));
+        assert!(is_install_exe_name("RUSTDESK-INSTALL.EXE"));
+        assert!(!is_install_exe_name("rustdesk-tecnico-instalador.exe"));
+        assert!(!is_install_exe_name("RustDesk-Tecnico-1.5.3-x64-Setup.exe"));
+        assert!(!is_install_exe_name("rustdesk.exe"));
+        assert!(!is_install_exe_name("rustdesk-install.txt"));
+        assert!(!is_install_exe_name("rustdesk-install (x).exe"));
+    }
+
+    #[test]
+    fn strips_only_download_counter() {
+        assert_eq!(strip_download_suffix("rustdesk-install (12)"), "rustdesk-install");
+        assert_eq!(strip_download_suffix("rustdesk-install ()"), "rustdesk-install ()");
+        assert_eq!(strip_download_suffix("rustdesk-install"), "rustdesk-install");
+    }
 }
 
 pub fn get_custom_rendezvous_server(custom: String) -> String {

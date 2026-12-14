@@ -37,6 +37,32 @@ fn app_dir_name(exe: &str) -> String {
         .unwrap_or_else(|| APP_PREFIX.to_owned())
 }
 
+// The installer is picked by its file name: a name ending in `install.exe` or `setup.exe`
+// runs the setup (the Start X builds ship as `...-Setup.exe`). A browser adds " (1)" when the same file is downloaded twice, which must not stop it.
+// Note: must be kept in sync with `is_install_exe_name` in `src/common.rs`.
+fn is_install_exe_name(exe: &str) -> bool {
+    let file = exe.replace('\\', "/");
+    let file = file.rsplit('/').next().unwrap_or("").to_lowercase();
+    let Some(stem) = file.strip_suffix(".exe") else {
+        return false;
+    };
+    let stem = strip_download_suffix(stem.trim_end());
+    stem.ends_with("install") || stem.ends_with("setup")
+}
+
+// "rustdesk-1.5.3-install (1)" -> "rustdesk-1.5.3-install"
+fn strip_download_suffix(stem: &str) -> &str {
+    if let Some(inner) = stem.strip_suffix(')') {
+        if let Some(open) = inner.rfind(" (") {
+            let digits = &inner[open + 2..];
+            if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+                return &stem[..open];
+            }
+        }
+    }
+    stem
+}
+
 fn is_timestamp_matches(dir: &Path, ts: &mut u64) -> bool {
     let Ok(app_metadata) = std::str::from_utf8(APP_METADATA) else {
         return true;
@@ -283,7 +309,7 @@ fn main() -> Result<(), String> {
         }
         i += 1;
     }
-    let click_setup = args.is_empty() && arg_exe.to_lowercase().ends_with("install.exe");
+    let click_setup = args.is_empty() && is_install_exe_name(&arg_exe);
     #[cfg(windows)]
     let quick_support = args.is_empty() && win::is_quick_support_exe(&arg_exe);
     #[cfg(not(windows))]

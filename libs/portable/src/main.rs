@@ -37,8 +37,8 @@ fn app_dir_name(exe: &str) -> String {
         .unwrap_or_else(|| APP_PREFIX.to_owned())
 }
 
-// The installer is picked by its file name: a name ending in `install.exe` runs the setup.
-// A browser adds " (1)" when the same file is downloaded twice, which must not stop it.
+// The installer is picked by its file name: a name ending in `install.exe` or `setup.exe`
+// runs the setup (the Start X builds ship as `...-Setup.exe`). A browser adds " (1)" when the same file is downloaded twice, which must not stop it.
 // Note: must be kept in sync with `is_install_exe_name` in `src/common.rs`.
 fn is_install_exe_name(exe: &str) -> bool {
     let file = exe.replace('\\', "/");
@@ -46,7 +46,8 @@ fn is_install_exe_name(exe: &str) -> bool {
     let Some(stem) = file.strip_suffix(".exe") else {
         return false;
     };
-    strip_download_suffix(stem.trim_end()).ends_with("install")
+    let stem = strip_download_suffix(stem.trim_end());
+    stem.ends_with("install") || stem.ends_with("setup")
 }
 
 // "rustdesk-1.5.3-install (1)" -> "rustdesk-1.5.3-install"

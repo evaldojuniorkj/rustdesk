@@ -1259,8 +1259,8 @@ pub fn is_setup(name: &str) -> bool {
     !config::is_disable_installation() && is_install_exe_name(name)
 }
 
-// The installer is picked by its file name: a name ending in `install.exe` runs the setup.
-// A browser adds " (1)" when the same file is downloaded twice, which must not stop it.
+// The installer is picked by its file name: a name ending in `install.exe` or `setup.exe`
+// runs the setup (the Start X builds ship as `...-Setup.exe`). A browser adds " (1)" when the same file is downloaded twice, which must not stop it.
 // Note: must be kept in sync with `is_install_exe_name` in `libs/portable/src/main.rs`.
 fn is_install_exe_name(exe: &str) -> bool {
     let file = exe.replace('\\', "/");
@@ -1268,7 +1268,8 @@ fn is_install_exe_name(exe: &str) -> bool {
     let Some(stem) = file.strip_suffix(".exe") else {
         return false;
     };
-    strip_download_suffix(stem.trim_end()).ends_with("install")
+    let stem = strip_download_suffix(stem.trim_end());
+    stem.ends_with("install") || stem.ends_with("setup")
 }
 
 // "rustdesk-1.5.3-install (1)" -> "rustdesk-1.5.3-install"
@@ -1294,7 +1295,9 @@ mod install_name_tests {
         assert!(is_install_exe_name("rustdesk-1.5.3-install (1).exe"));
         assert!(is_install_exe_name("RUSTDESK-INSTALL.EXE"));
         assert!(!is_install_exe_name("rustdesk-tecnico-instalador.exe"));
-        assert!(!is_install_exe_name("RustDesk-Tecnico-1.5.3-x64-Setup.exe"));
+        assert!(is_install_exe_name("RustDesk-Tecnico-1.5.3-x64-Setup.exe"));
+        assert!(is_install_exe_name("RustDesk-Cliente-1.5.3-x64-Setup (2).exe"));
+        assert!(!is_install_exe_name("rustdesk-setup-guia.exe"));
         assert!(!is_install_exe_name("rustdesk.exe"));
         assert!(!is_install_exe_name("rustdesk-install.txt"));
         assert!(!is_install_exe_name("rustdesk-install (x).exe"));

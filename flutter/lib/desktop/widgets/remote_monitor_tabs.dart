@@ -170,6 +170,8 @@ class RemoteMonitorButtons extends StatelessWidget {
           ),
           child: InkWell(
             borderRadius: BorderRadius.circular(8),
+            // The theme's hover color is opaque and would hide the white label.
+            hoverColor: selected ? MyTheme.brandDark : null,
             onTap: () {
               if (!selected) onSelect(display);
             },

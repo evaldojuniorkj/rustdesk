@@ -3357,7 +3357,21 @@ Widget buildErrorBanner(BuildContext context,
 }
 
 String getDesktopTabLabel(String peerId, String alias) {
-  return alias.isEmpty ? peerId : alias;
+  if (alias.isNotEmpty) return alias;
+  // Many customers name a computer "servidor", so the ID stays next to it.
+  final hostname = getPeerHostname(peerId);
+  return hostname.isEmpty ? peerId : '$hostname · $peerId';
+}
+
+String getPeerHostname(String peerId) {
+  try {
+    final hostname =
+        jsonDecode(bind.mainGetPeerSync(id: peerId))['info']['hostname'];
+    return hostname is String ? hostname : '';
+  } catch (e) {
+    debugPrint('Failed to get hostname: $e');
+    return '';
+  }
 }
 
 sessionRefreshVideo(SessionID sessionId, PeerInfo pi) async {

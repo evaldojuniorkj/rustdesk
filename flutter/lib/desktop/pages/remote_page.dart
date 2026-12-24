@@ -12,6 +12,7 @@ import '../../consts.dart';
 import '../../common/widgets/overlay.dart';
 import '../../common/widgets/remote_input.dart';
 import '../../common.dart';
+import '../../common/widgets/connection_stage.dart';
 import '../../common/widgets/dialog.dart';
 import '../../common/widgets/toolbar.dart';
 import '../../models/model.dart';
@@ -118,6 +119,7 @@ class _RemotePageState extends State<RemotePage>
   final _uniqueKey = UniqueKey();
 
   var _blockableOverlayState = BlockableOverlayState();
+  bool _hadImage = false;
 
   final FocusNode _rawKeyFocusNode = FocusNode(debugLabel: "rawkeyFocusNode");
 
@@ -193,8 +195,8 @@ class _RemotePageState extends State<RemotePage>
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
-      _ffi.dialogManager
-          .showLoading(translate('Connecting...'), onCancel: closeConnection);
+      showConnectionStage(
+          _ffi.dialogManager, widget.id, ConnectionStage.searching);
     });
     WakelockManager.enable(_uniqueKey);
 
@@ -761,6 +763,7 @@ class _RemotePageState extends State<RemotePage>
                   },
                   inputModel: _ffi.inputModel,
                   child: getBodyForDesktop(context))),
+          if (!_hadImage) const ConnectionBackdrop(),
           Stack(
             children: [
               _ffi.ffiModel.pi.isSet.isTrue &&
@@ -827,6 +830,7 @@ class _RemotePageState extends State<RemotePage>
         final imageReady = _ffi.ffiModel.pi.isSet.isTrue &&
             _ffi.ffiModel.waitForFirstImage.isFalse;
         if (imageReady) {
+          _hadImage = true;
           // If the privacy mode(disable physical displays) is switched,
           // we should not dismiss the dialog immediately.
           if (DateTime.now().difference(togglePrivacyModeTime) >

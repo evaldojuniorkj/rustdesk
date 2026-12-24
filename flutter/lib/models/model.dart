@@ -41,6 +41,7 @@ import 'package:vector_math/vector_math.dart' show Vector2;
 
 import '../common.dart';
 import '../utils/image.dart' as img;
+import '../common/widgets/connection_stage.dart';
 import '../common/widgets/dialog.dart';
 import 'input_model.dart';
 import 'platform_model.dart';
@@ -952,6 +953,9 @@ class FfiModel with ChangeNotifier {
       _restartReconnectDelayTimer?.cancel();
       _restartReconnectDelayTimer = null;
       reconnect(dialogManager, sessionId, false);
+    } else if (type == 'wait-remote-accept-nook' && _showsConnectionStage) {
+      dialogManager.dismissAll();
+      showConnectionStage(dialogManager, peerId, ConnectionStage.authorizing);
     } else if (type == 'wait-remote-accept-nook') {
       showWaitAcceptDialog(sessionId, type, title, text, dialogManager);
     } else if (type == 'on-uac' || type == 'on-foreground-elevated') {
@@ -972,6 +976,15 @@ class FfiModel with ChangeNotifier {
       var hasRetry = evt['hasRetry'] == 'true';
       if (!hasRetry) {
         hasRetry = shouldAutoRetryOnOffline(type, title, text);
+      }
+      if (isDesktop &&
+          desktopType != DesktopType.portForward &&
+          !hasRetry &&
+          _pi.isSet.isFalse &&
+          text == 'Remote desktop is offline') {
+        showPeerOffline(dialogManager, peerId,
+            onRetry: () => reconnect(dialogManager, sessionId, false));
+        return;
       }
       showMsgBox(sessionId, type, title, text, link, hasRetry, dialogManager);
     }
@@ -998,6 +1011,9 @@ class FfiModel with ChangeNotifier {
     _androidDocumentPickerInterruptedConnection = false;
     reconnect(parent.target!.dialogManager, sessionId, false);
   }
+
+  bool get _showsConnectionStage =>
+      isDesktop && parent.target?.connType == ConnType.defaultConn;
 
   /// Auto-retry check for "Remote desktop is offline" error.
   /// returns true to auto-retry, false otherwise.
@@ -1123,6 +1139,11 @@ class FfiModel with ChangeNotifier {
     bind.sessionReconnect(sessionId: sessionId, forceRelay: forceRelay);
     clearPermissions();
     dialogManager.dismissAll();
+    if (_showsConnectionStage) {
+      showConnectionStage(
+          dialogManager, parent.target!.id, ConnectionStage.searching);
+      return;
+    }
     dialogManager.showLoading(translate('Connecting...'),
         onCancel: closeConnection);
   }
@@ -1189,16 +1210,23 @@ class FfiModel with ChangeNotifier {
     }
 
     if (waitForFirstImage.isFalse) return;
-    dialogManager.show(
-      (setState, close, context) => CustomAlertDialog(
-          title: null,
-          content: SelectionArea(child: msgboxContent(type, title, text)),
-          actions: [
-            dialogButton("Cancel", onPressed: onClose, isOutline: true)
-          ],
-          onCancel: onClose),
-      tag: '$sessionId-waiting-for-image',
-    );
+    if (_showsConnectionStage) {
+      dialogManager.dismissAll();
+      showConnectionStage(
+          dialogManager, parent.target!.id, ConnectionStage.loadingImage,
+          tag: '$sessionId-waiting-for-image');
+    } else {
+      dialogManager.show(
+        (setState, close, context) => CustomAlertDialog(
+            title: null,
+            content: SelectionArea(child: msgboxContent(type, title, text)),
+            actions: [
+              dialogButton("Cancel", onPressed: onClose, isOutline: true)
+            ],
+            onCancel: onClose),
+        tag: '$sessionId-waiting-for-image',
+      );
+    }
     waitForImageDialogShow.value = true;
     waitForImageTimer = Timer(Duration(milliseconds: 1500), () {
       if (waitForFirstImage.isTrue && !isRefreshing) {

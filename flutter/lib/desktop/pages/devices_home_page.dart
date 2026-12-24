@@ -6,6 +6,7 @@ import 'package:flutter_hbb/desktop/pages/connection_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
 import 'package:flutter_hbb/desktop/pages/support_page.dart';
+import 'package:flutter_hbb/models/platform_model.dart';
 
 /// Technician home in the TeamViewer layout: a side menu that switches
 /// between the device tree and the support view.
@@ -18,6 +19,14 @@ class DevicesHomePage extends StatefulWidget {
 
 class _DevicesHomePageState extends State<DevicesHomePage> {
   var _showDevices = true;
+
+  @override
+  void initState() {
+    super.initState();
+    // Learns the hardware address of the computers on this network while they
+    // are on: it is what "Ligar computador" needs once one of them is off.
+    bind.mainDiscover();
+  }
 
   @override
   Widget build(BuildContext context) {

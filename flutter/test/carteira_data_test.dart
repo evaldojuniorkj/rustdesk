@@ -117,5 +117,36 @@ void main() {
       expect(CarteiraData.deserialize('{"peers": 42}').peers, isEmpty);
       expect(CarteiraData.deserialize('').peers, isEmpty);
     });
+
+    test('editBranch move filial para outra rede e preserva a rede de origem', () {
+      final data = CarteiraData()
+        ..addPeer('1', 'Caixa', 'Rede A / Centro')
+        ..addGroup('Rede B');
+      data.editBranch('Rede A / Centro', 'Rede B / Centro');
+      expect(data.peerById('1')?.groupName, 'Rede B / Centro');
+      expect(data.groups, containsAll(['Rede A', 'Rede B', 'Rede B / Centro']));
+    });
+
+    test('removeGroup com dispositivos move para destino ou remove atomicamente', () {
+      final data = CarteiraData()
+        ..addPeer('1', 'Caixa 1', 'Rede A / Centro')
+        ..addPeer('2', 'Caixa 2', 'Rede B / Sul');
+      data.removeGroup('Rede A / Centro', moveDevicesTo: 'Rede A');
+      expect(data.peerById('1')?.groupName, 'Rede A');
+      expect(data.groups, contains('Rede A'));
+      expect(data.groups, isNot(contains('Rede A / Centro')));
+
+      data.removeGroup('Rede B', deleteDevices: true);
+      expect(data.peerById('2'), isNull);
+      expect(data.groups.where((g) => g.startsWith('Rede B')), isEmpty);
+    });
+
+    test('exceedsMaxGroupLength detecta filiais que passam de 120 runes', () {
+      final data = CarteiraData()
+        ..addGroup('A / ${'x' * 110}');
+      expect(data.exceedsMaxGroupLength('RedeLongaComMaisDeDez', oldPrefix: 'A'),
+          isTrue);
+      expect(data.exceedsMaxGroupLength('Curta', oldPrefix: 'A'), isFalse);
+    });
   });
 }

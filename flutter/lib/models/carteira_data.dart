@@ -1,6 +1,9 @@
 import 'dart:convert';
 
 const carteiraGroupSeparator = ' / ';
+const carteiraMaxGroupRunes = 120;
+
+String cleanCarteiraSegment(String raw) => raw.replaceAll('/', '-').trim();
 
 bool carteiraGroupContains(String group, String path) =>
     path == group ||
@@ -61,17 +64,75 @@ class CarteiraData {
     return names;
   }
 
+  String? sectionOf(String network) {
+    for (final entry in networkSections.entries) {
+      if (entry.value.contains(network)) return entry.key;
+    }
+    return null;
+  }
+
+  void _pruneSections() {
+    final roots =
+        groups.map((path) => path.split(carteiraGroupSeparator).first).toSet();
+    for (final members in networkSections.values) {
+      members.retainAll(roots);
+    }
+  }
+
+  bool groupExists(String path) =>
+      path.isNotEmpty && groups.any((g) => carteiraGroupContains(path, g));
+
+  /// Validates that [newPath] and every rewritten descendant stay within the
+  /// server's 120-rune limit.
+  bool exceedsMaxGroupLength(String newPath, {String? oldPrefix}) {
+    if (newPath.runes.length > carteiraMaxGroupRunes) return true;
+    if (oldPrefix == null || oldPrefix.isEmpty) return false;
+    for (final g in groups) {
+      if (carteiraGroupContains(oldPrefix, g)) {
+        final rewritten = newPath + g.substring(oldPrefix.length);
+        if (rewritten.runes.length > carteiraMaxGroupRunes) return true;
+      }
+    }
+    return false;
+  }
+
   void addGroup(String path) {
     if (path.isNotEmpty) createdGroups.add(path);
   }
 
-  /// Only an empty group goes: one holding a device, directly or in a branch, stays.
-  void removeGroup(String path) {
-    if (peers.any((p) => carteiraGroupContains(path, p.groupName))) return;
+  /// Removes [path]. By default refuses when a device is inside; pass
+  /// [deleteDevices] to remove those devices or [moveDevicesTo] to move them
+  /// atomically in the same save.
+  void removeGroup(String path,
+      {bool deleteDevices = false, String? moveDevicesTo}) {
+    final hasDevices =
+        peers.any((p) => carteiraGroupContains(path, p.groupName));
+    if (hasDevices) {
+      if (deleteDevices) {
+        peers.removeWhere((p) => carteiraGroupContains(path, p.groupName));
+      } else if (moveDevicesTo != null) {
+        for (final p in peers) {
+          if (carteiraGroupContains(path, p.groupName)) {
+            p.groupName = moveDevicesTo;
+          }
+        }
+      } else {
+        return;
+      }
+    }
+    final isBranch = path.contains(carteiraGroupSeparator);
+    final parent = isBranch ? path.split(carteiraGroupSeparator).first : '';
     createdGroups.removeWhere((g) => carteiraGroupContains(path, g));
+    if (isBranch &&
+        parent.isNotEmpty &&
+        !groups.any((g) => carteiraGroupContains(parent, g))) {
+      // Removing the last branch must not silently erase its parent network.
+      createdGroups.add(parent);
+    }
     for (final members in networkSections.values) {
       members.remove(path);
     }
+    _pruneSections();
   }
 
   List<CarteiraPeer> peersInGroup(String group) =>
@@ -119,6 +180,45 @@ class CarteiraData {
     for (final members in networkSections.values) {
       if (members.remove(oldName) && !alreadyAssigned) members.add(newName);
     }
+    _pruneSections();
+  }
+
+  /// Edits a network's name and optionally assigns/clears its network section
+  /// in a single atomic change.
+  void editNetwork(String oldName, String newName,
+      {String? section, bool updateSection = false}) {
+    if (newName.isEmpty) return;
+    if (oldName != newName) {
+      renameGroup(oldName, newName);
+    }
+    if (updateSection) {
+      for (final members in networkSections.values) {
+        members.remove(newName);
+      }
+      if (section != null &&
+          section.isNotEmpty &&
+          networkSections.containsKey(section)) {
+        networkSections[section]!.add(newName);
+        createdGroups.add(newName);
+      }
+    }
+    _pruneSections();
+  }
+
+  /// Renames a branch or moves it to another network (or promotes it to root).
+  void editBranch(String oldPath, String newPath) {
+    if (newPath.isEmpty || oldPath == newPath) return;
+    final oldRoot = oldPath.split(carteiraGroupSeparator).first;
+    final newRoot = newPath.split(carteiraGroupSeparator).first;
+    final hadOldRoot = oldPath.contains(carteiraGroupSeparator);
+    renameGroup(oldPath, newPath);
+    if (hadOldRoot &&
+        oldRoot != newRoot &&
+        !groups.any((g) => carteiraGroupContains(oldRoot, g))) {
+      // Moving the last branch out keeps the origin network folder intact.
+      createdGroups.add(oldRoot);
+    }
+    _pruneSections();
   }
 
   Map<String, List<String>> get _sectionNames => {

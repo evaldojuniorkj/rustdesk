@@ -104,7 +104,7 @@ class DesktopSettingPage extends StatefulWidget {
         Rx<SettingsTabKey> selected =
             Get.find<Rx<SettingsTabKey>>(tag: _kSettingPageTabKeyTag);
         selected.value = page;
-        controller.jumpToPage(index);
+        if (controller.hasClients) controller.jumpToPage(index);
       } else {
         DesktopTabPage.onAddSetting(initialPage: page);
       }
@@ -282,8 +282,9 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
       return Scaffold(
           body: _buildBlock(children: [
         Expanded(
-            child: SimpleSettingsView(
-                onAdvanced: () => setState(() => _simple = false))),
+            child: Obx(() => SimpleSettingsView(
+                initialTabKey: selectedTab.value,
+                onAdvanced: () => setState(() => _simple = false)))),
       ]));
     }
     return Scaffold(
@@ -375,7 +376,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
               if (index == -1) {
                 return;
               }
-              controller.jumpToPage(index);
+              if (controller.hasClients) controller.jumpToPage(index);
             }
             selectedTab.value = tab.key;
           },

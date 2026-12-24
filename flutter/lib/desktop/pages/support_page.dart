@@ -49,7 +49,7 @@ class _SupportViewState extends State<SupportView> {
             await bind.mainGetCommon(key: 'support-password-set') == 'true';
     final on =
         set && bind.mainGetOptionSync(key: kOptionApproveMode) != 'click';
-    if (mounted) setState(() => _unattended = on);
+    if (mounted && on != _unattended) setState(() => _unattended = on);
   }
 
   void _connect({bool files = false}) {
@@ -105,6 +105,10 @@ class _SupportViewState extends State<SupportView> {
       (Theme.of(context).textTheme.bodyMedium?.color ?? Colors.grey)
           .withOpacity(0.65);
 
+  Color get _brandAccent => Theme.of(context).brightness == Brightness.dark
+      ? MyTheme.brandLight
+      : MyTheme.brandMid;
+
   Widget _card(String title, List<Widget> children, {bool accent = true}) {
     return SizedBox(
       width: 380,
@@ -115,7 +119,7 @@ class _SupportViewState extends State<SupportView> {
             borderRadius: BorderRadius.circular(12),
             side: BorderSide(color: Theme.of(context).dividerColor)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (accent) Container(height: 3, color: MyTheme.brandMid),
+          if (accent) Container(height: 3, color: _brandAccent),
           Padding(
             padding: const EdgeInsets.all(20),
             child: Column(
@@ -150,7 +154,7 @@ class _SupportViewState extends State<SupportView> {
           border: Border.all(color: Theme.of(context).dividerColor),
           borderRadius: BorderRadius.circular(8)),
       child: Row(children: [
-        Icon(icon, size: 20, color: MyTheme.brandMid),
+        Icon(icon, size: 20, color: _brandAccent),
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -175,11 +179,11 @@ class _SupportViewState extends State<SupportView> {
         Expanded(
           child: ValueListenableBuilder<TextEditingValue>(
             valueListenable: gFFI.serverModel.serverId,
-            builder: (context, value, _) => Text(value.text,
-                style: const TextStyle(
+            builder: (context, value, _) => SelectableText(value.text,
+                style: TextStyle(
                     fontSize: 30,
                     fontWeight: FontWeight.bold,
-                    color: MyTheme.brandMid)),
+                    color: _brandAccent)),
           ),
         ),
         IconButton(
@@ -223,13 +227,22 @@ class _SupportViewState extends State<SupportView> {
       _label('Conexões recentes'),
       ListenableBuilder(
         listenable: gFFI.recentPeersModel,
-        builder: (context, _) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final peer in gFFI.recentPeersModel.peers.take(4))
-              _recent(peer),
-          ],
-        ),
+        builder: (context, _) {
+          final peers = gFFI.recentPeersModel.peers.take(4).toList();
+          if (peers.isEmpty) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text('Nenhuma conexão recente.',
+                  style: TextStyle(fontSize: 13, color: _muted)),
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final peer in peers) _recent(peer),
+            ],
+          );
+        },
       ),
     ]);
   }
@@ -243,7 +256,7 @@ class _SupportViewState extends State<SupportView> {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         child: Row(children: [
           Icon(Icons.desktop_windows_outlined,
-              size: 18, color: peer.online ? MyTheme.brandMid : _muted),
+              size: 18, color: peer.online ? Colors.green : _muted),
           const SizedBox(width: 10),
           if (name.isNotEmpty) ...[
             Flexible(

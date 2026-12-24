@@ -197,7 +197,7 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
               final toggled = _toggledPaths.contains(path);
               final open =
                   search.isNotEmpty || (path.isEmpty ? !toggled : toggled);
-              rows.add(_groupRow(path, depth, members, open));
+              rows.add(_groupRow(path, depth, members, open, busy));
               if (!open) return;
               if (path.isNotEmpty) {
                 for (final child in groups[path] ?? const <String>{}) {
@@ -281,7 +281,7 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
                             tooltip: 'Editar grupo de redes',
                             visualDensity: VisualDensity.compact,
                             icon: const Icon(Icons.edit_outlined, size: 18),
-                            onPressed: () => _editSection(name),
+                            onPressed: busy ? null : () => _editSection(name),
                           ),
                   ),
                 );
@@ -300,19 +300,35 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
             }
             addGroup('', 0);
 
-            return ListView(
-              padding: const EdgeInsets.all(12),
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (kStartXDevEdition == 'technician') _buildAccount(),
-                AbsorbPointer(
-                  absorbing: busy,
-                  child: _buildActions(context),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (kStartXDevEdition == 'technician') _buildAccount(),
+                      _buildActions(context, busy),
+                      _headerRow(compact),
+                    ],
+                  ),
                 ),
-                _headerRow(compact),
-                if (rows.isEmpty)
-                  Center(child: Text(translate('Empty'))).paddingAll(24)
-                else
-                  AbsorbPointer(absorbing: busy, child: Column(children: rows)),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    children: [
+                      if (rows.isEmpty)
+                        Center(
+                          child: Text(busy && model.hasAccount
+                              ? 'Carregando carteira…'
+                              : translate('Empty')),
+                        ).paddingAll(24)
+                      else
+                        ...rows,
+                    ],
+                  ),
+                ),
               ],
             );
           });
@@ -331,16 +347,24 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
       (Theme.of(context).textTheme.bodyMedium?.color ?? Colors.grey)
           .withOpacity(0.65);
 
+  Color _brandAccent() => Theme.of(context).brightness == Brightness.dark
+      ? MyTheme.brandLight
+      : MyTheme.brandMid;
+
   BoxDecoration _rowLine() => BoxDecoration(
       border: Border(bottom: BorderSide(color: Theme.of(context).dividerColor)));
 
-  Widget _pill(String text, Color color, {bool dot = false}) => Container(
+  Widget _pill(String text, Color color, {bool dot = false, IconData? icon}) =>
+      Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
         decoration: BoxDecoration(
             color: color.withOpacity(0.12),
             borderRadius: BorderRadius.circular(999)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (dot)
+          if (icon != null) ...[
+            Icon(icon, size: 12, color: color),
+            const SizedBox(width: 4),
+          ] else if (dot)
             Container(
                 width: 6,
                 height: 6,
@@ -363,7 +387,7 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
     return Row(children: [
       Expanded(child: name),
       if (!compact) cell(140, id),
-      cell(compact ? 28 : 110, status),
+      cell(compact ? 28 : 138, status),
       if (!compact) cell(140, platform),
       SizedBox(
           width: compact ? 48 : 170,
@@ -393,6 +417,20 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
         if (!_toggledPaths.remove(path)) _toggledPaths.add(path);
       });
 
+  void _migrateToggledPaths(String oldPrefix, String newPrefix) {
+    final moved = <String>{};
+    for (final p in _toggledPaths) {
+      moved.add(carteiraGroupContains(oldPrefix, p)
+          ? newPrefix + p.substring(oldPrefix.length)
+          : p);
+    }
+    setState(() {
+      _toggledPaths
+        ..clear()
+        ..addAll(moved);
+    });
+  }
+
   Widget _sectionHeader({
     required String label,
     required IconData icon,
@@ -400,6 +438,7 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
     required bool open,
     required VoidCallback onToggle,
     int depth = 0,
+    Color? backgroundColor,
     Widget? trailing,
   }) {
     final primary = Theme.of(context).colorScheme.primary;
@@ -414,7 +453,7 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
       _ => '$online online',
     };
     return Material(
-      color: primary.withOpacity(0.06),
+      color: backgroundColor ?? primary.withOpacity(0.06),
       child: InkWell(
         onTap: onToggle,
         child: Container(
@@ -433,7 +472,7 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
                 child: const Icon(Icons.chevron_right),
               ),
             ),
-            Icon(icon, size: 18, color: MyTheme.brandMid),
+            Icon(icon, size: 18, color: _brandAccent()),
             const SizedBox(width: 8),
             Expanded(
               child: Row(children: [
@@ -446,10 +485,10 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
                 if (known < total)
                   Tooltip(
                     message: '${total - known} sem confirmação',
-                    child: _pill(summary, known == 0 ? _muted() : primary),
+                    child: _pill(summary, known == 0 ? _muted() : _brandAccent()),
                   )
                 else
-                  _pill(summary, total == 0 ? _muted() : primary),
+                  _pill(summary, total == 0 ? _muted() : _brandAccent()),
               ]),
             ),
             if (trailing != null) trailing,
@@ -459,19 +498,26 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
     );
   }
 
-  Widget _groupRow(
-      String path, int depth, List<CarteiraPeer> members, bool open) {
+  Widget _groupRow(String path, int depth, List<CarteiraPeer> members,
+      bool open, bool busy) {
     final primary = Theme.of(context).colorScheme.primary;
+    final isBranch = path.contains(carteiraGroupSeparator);
+    final icon = path.isEmpty
+        ? Icons.inbox_outlined
+        : isBranch
+            ? Icons.storefront_outlined
+            : Icons.business_outlined;
     final row = _sectionHeader(
       label: path.isEmpty
-          ? translate('Ungrouped')
+          ? 'Sem rede'
           : path.split(carteiraGroupSeparator).last,
-      icon: Icons.folder_outlined,
+      icon: icon,
       ids: members.map((peer) => peer.id),
       depth: depth,
       open: open,
+      backgroundColor: isBranch ? primary.withOpacity(0.025) : null,
       onToggle: () => _togglePath(path),
-      trailing: path.isEmpty ? null : _groupMenu(path, members.length),
+      trailing: path.isEmpty ? null : _groupMenu(path, members.length, busy),
     );
     return DragTarget<String>(
       onAcceptWithDetails: (details) => _dropOnGroup(path, details.data),
@@ -485,46 +531,104 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
     );
   }
 
-  Widget _groupMenu(String path, int total) => PopupMenuButton<String>(
-        tooltip: 'Opções do grupo',
-        iconSize: 18,
-        icon: const Icon(Icons.more_vert),
-        onSelected: (choice) {
-          switch (choice) {
-            case 'filial':
-              _newGroupDialog(context, parent: path);
-            case 'renomear':
-              _renameGroupDialog(context, path);
-            case 'excluir':
-              gFFI.carteiraModel.removeGroup(path);
-          }
-        },
-        itemBuilder: (_) => [
-          // Two levels only: network / branch.
-          if (!path.contains(carteiraGroupSeparator))
-            const PopupMenuItem(value: 'filial', child: Text('Nova filial')),
-          PopupMenuItem(value: 'renomear', child: Text(translate('Rename'))),
-          if (total == 0)
-            const PopupMenuItem(value: 'excluir', child: Text('Excluir')),
-        ],
-      );
+  Widget _groupMenu(String path, int total, bool busy) {
+    final isBranch = path.contains(carteiraGroupSeparator);
+    final errorColor = Theme.of(context).colorScheme.error;
+    PopupMenuItem<String> entry(String value, IconData icon, String label,
+            {Color? color}) =>
+        PopupMenuItem<String>(
+          value: value,
+          child: Row(children: [
+            Icon(icon, size: 18, color: color),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(label,
+                  overflow: TextOverflow.ellipsis,
+                  style: color == null ? null : TextStyle(color: color)),
+            ),
+          ]),
+        );
+    return PopupMenuButton<String>(
+      tooltip: 'Opções do grupo',
+      enabled: !busy,
+      iconSize: 18,
+      icon: const Icon(Icons.more_vert),
+      onSelected: (choice) {
+        switch (choice) {
+          case 'dispositivo':
+            _addDeviceDialog(context, initialGroup: path);
+          case 'filial':
+            _newGroupDialog(context, parent: path);
+          case 'editar':
+            _editGroupDialog(context, path);
+          case 'excluir':
+            _deleteGroupDialog(context, path, total);
+        }
+      },
+      itemBuilder: (_) => [
+        entry('dispositivo', Icons.add, 'Adicionar dispositivo aqui'),
+        // Two levels only: network / branch.
+        if (!isBranch)
+          entry('filial', Icons.create_new_folder_outlined, 'Nova filial'),
+        entry('editar', Icons.edit_outlined,
+            isBranch ? 'Editar filial' : 'Editar rede'),
+        const PopupMenuDivider(),
+        entry('excluir', Icons.delete_outline, 'Excluir', color: errorColor),
+      ],
+    );
+  }
 
   /// A new network with its branches, or (with [parent]) more branches for it.
   void _newGroupDialog(BuildContext context, {String parent = ''}) {
+    final model = gFFI.carteiraModel;
     final network = TextEditingController();
     final branches = [TextEditingController()];
-    // A '/' would nest a level below the branch.
-    String clean(TextEditingController c) => c.text.replaceAll('/', '-').trim();
+    final sections = model.networkSections.keys.toList()..sort();
+    var selectedSection = '';
+    var saving = false;
+    String? error;
     gFFI.dialogManager.show((setState, close, context) {
-      submit() {
-        final root = parent.isEmpty ? clean(network) : parent;
-        if (root.isEmpty) return;
-        final names = branches.map(clean).where((b) => b.isNotEmpty).toSet();
-        gFFI.carteiraModel.addGroups([
+      Future<void> submit() async {
+        if (saving) return;
+        final root =
+            parent.isEmpty ? cleanCarteiraSegment(network.text) : parent;
+        if (root.isEmpty) {
+          setState(() => error = 'Informe o nome da rede.');
+          return;
+        }
+        final names = branches
+            .map((c) => cleanCarteiraSegment(c.text))
+            .where((b) => b.isNotEmpty)
+            .toSet();
+        if (parent.isNotEmpty && names.isEmpty) {
+          setState(() => error = 'Informe pelo menos uma filial.');
+          return;
+        }
+        final paths = [
           if (parent.isEmpty) root,
           for (final b in names) '$root$carteiraGroupSeparator$b',
-        ]);
-        close();
+        ];
+        if (paths.any((p) => p.runes.length > carteiraMaxGroupRunes)) {
+          setState(() => error =
+              'O nome da rede/filial excede $carteiraMaxGroupRunes caracteres.');
+          return;
+        }
+        setState(() {
+          saving = true;
+          error = null;
+        });
+        final ok = await model.addGroups(paths,
+            section: parent.isEmpty && selectedSection.isNotEmpty
+                ? selectedSection
+                : null);
+        if (ok) {
+          close();
+        } else {
+          setState(() {
+            saving = false;
+            error = model.syncError.value ?? 'Não foi possível salvar.';
+          });
+        }
       }
 
       return CustomAlertDialog(
@@ -544,7 +648,28 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
                   TextField(
                     controller: network,
                     autofocus: true,
+                    enabled: !saving,
                     decoration: const InputDecoration(labelText: 'Nome da rede'),
+                  ),
+                if (parent.isEmpty &&
+                    widget.showRecentAndFavorites &&
+                    sections.isNotEmpty)
+                  DropdownMenu<String>(
+                    initialSelection: selectedSection,
+                    selectOnly: true,
+                    menuHeight: 260,
+                    expandedInsets: EdgeInsets.zero,
+                    inputDecorationTheme: Theme.of(context).inputDecorationTheme,
+                    label: const Text('Grupo de redes'),
+                    dropdownMenuEntries: [
+                      const DropdownMenuEntry(
+                          value: '', label: 'Redes sem grupo'),
+                      for (final s in sections)
+                        DropdownMenuEntry(value: s, label: s),
+                    ],
+                    onSelected: saving
+                        ? null
+                        : (v) => setState(() => selectedSection = v ?? ''),
                   ),
                 for (final (i, branch) in branches.indexed)
                   Row(children: [
@@ -552,6 +677,7 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
                       child: TextField(
                         controller: branch,
                         autofocus: parent.isNotEmpty && i == 0,
+                        enabled: !saving,
                         decoration: InputDecoration(labelText: 'Filial ${i + 1}'),
                       ),
                     ),
@@ -559,25 +685,35 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
                       IconButton(
                         tooltip: 'Tirar esta filial',
                         icon: const Icon(Icons.close, size: 18),
-                        onPressed: () => setState(() => branches.removeAt(i)),
+                        onPressed: saving
+                            ? null
+                            : () => setState(() => branches.removeAt(i)),
                       ),
                   ]),
                 TextButton.icon(
-                  onPressed: () =>
-                      setState(() => branches.add(TextEditingController())),
+                  onPressed: saving
+                      ? null
+                      : () =>
+                          setState(() => branches.add(TextEditingController())),
                   icon: const Icon(Icons.add, size: 18),
                   label: const Text('Adicionar filial'),
                 ),
+                if (error != null)
+                  Text(error!,
+                      style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                          fontSize: 13)),
               ],
             ),
           ),
         ),
         actions: [
-          dialogButton('Cancel', onPressed: close, isOutline: true),
-          dialogButton('OK', onPressed: submit),
+          dialogButton('Cancel',
+              onPressed: saving ? () {} : close, isOutline: true),
+          dialogButton('OK', onPressed: saving ? () {} : submit),
         ],
-        onSubmit: submit,
-        onCancel: close,
+        onSubmit: saving ? null : submit,
+        onCancel: saving ? null : close,
       );
     });
   }
@@ -585,6 +721,7 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
   /// A device dropped on a group moves there, or joins the wallet in it.
   void _dropOnGroup(String path, String id) {
     final model = gFFI.carteiraModel;
+    if (model.syncing.value) return;
     if (!model.contains(id)) {
       model.addPeer(id, model.knownPeer(id)?.alias ?? '', path);
     } else if (model.groupOf(id) != path) {
@@ -627,7 +764,9 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
     final statusColor = online == true ? Colors.green : muted;
     final name = peer.alias.isEmpty ? formatID(peer.id) : peer.alias;
     final nameCell = Row(children: [
-      SizedBox(width: depth * 24.0 + 8),
+      SizedBox(width: depth * 24.0 + 18),
+      Icon(Icons.drag_indicator, size: 14, color: muted.withOpacity(0.45)),
+      const SizedBox(width: 4),
       Icon(Icons.desktop_windows_outlined, size: 18, color: muted),
       const SizedBox(width: 10),
       Expanded(
@@ -651,13 +790,16 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
     final feedback = Material(
       elevation: 6,
       borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.desktop_windows_outlined, size: 16),
-          const SizedBox(width: 8),
-          Text(name),
-        ]),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 260),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.desktop_windows_outlined, size: 16),
+            const SizedBox(width: 8),
+            Flexible(child: Text(name, overflow: TextOverflow.ellipsis)),
+          ]),
+        ),
       ),
     );
     final dragging = Opacity(opacity: 0.4, child: nameCell);
@@ -670,11 +812,15 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
             feedback: feedback,
             childWhenDragging: dragging,
             child: nameCell)
-        : Draggable<String>(
-            data: peer.id,
-            feedback: feedback,
-            childWhenDragging: dragging,
-            child: nameCell);
+        : MouseRegion(
+            cursor: SystemMouseCursors.grab,
+            child: Draggable<String>(
+                data: peer.id,
+                dragAnchorStrategy: pointerDragAnchorStrategy,
+                feedback: feedback,
+                childWhenDragging: dragging,
+                child: nameCell),
+          );
     return InkWell(
       // Same as the peer card: a tap connects on mobile.
       onTap: isMobile ? connect : null,
@@ -697,7 +843,9 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
                           decoration: BoxDecoration(
                               color: statusColor, shape: BoxShape.circle)),
                 )
-              : _pill(status, statusColor, dot: true),
+              : online == null
+                  ? _pill(status, statusColor, icon: Icons.help_outline)
+                  : _pill(status, statusColor, dot: true),
           peer.platform.isEmpty
               ? const Text('—')
               : Row(children: [
@@ -762,7 +910,26 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
         ),
         if (busy) const LinearProgressIndicator(),
         if (error != null)
-          Text(error, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 4),
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              children: [
+                Text(error,
+                    style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                        fontSize: 13)),
+                if (account != null)
+                  TextButton(
+                    onPressed: busy ? null : model.refreshRemote,
+                    style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact),
+                    child: const Text('Atualizar agora'),
+                  ),
+              ],
+            ),
+          ),
       ],
     );
   }
@@ -781,89 +948,432 @@ class _CarteiraBodyState extends State<_CarteiraBody> {
     );
   }
 
-  Widget _buildActions(BuildContext context) {
+  Widget _buildActions(BuildContext context, bool busy) {
     return Wrap(
       spacing: 8,
+      runSpacing: 8,
       children: [
         if (widget.showRecentAndFavorites)
           OutlinedButton.icon(
-            onPressed: () => _editSection(),
-            icon: const Icon(Icons.view_agenda_outlined, size: 18),
+            onPressed: busy ? null : () => _editSection(),
+            icon: const Icon(Icons.hub_outlined, size: 18),
             label: const Text('Novo grupo de redes'),
           ),
         OutlinedButton.icon(
-          onPressed: () => _newGroupDialog(context),
+          onPressed: busy ? null : () => _newGroupDialog(context),
           icon: const Icon(Icons.create_new_folder_outlined, size: 18),
           label: const Text('Nova rede'),
         ),
         OutlinedButton.icon(
-          onPressed: () => _addDeviceDialog(context),
+          onPressed: busy ? null : () => _addDeviceDialog(context),
           icon: const Icon(Icons.add, size: 18),
           label: Text(translate('Add device')),
         ),
         TextButton.icon(
-          onPressed: () {
-            final n = gFFI.carteiraModel.importFromRecentAndFavorites();
-            showToast('${translate('Import from recent sessions')}: $n');
-          },
+          onPressed: busy
+              ? null
+              : () async {
+                  final n =
+                      await gFFI.carteiraModel.importFromRecentAndFavorites();
+                  if (n >= 0) {
+                    showToast('${translate('Import from recent sessions')}: $n');
+                  }
+                },
           icon: const Icon(Icons.download, size: 18),
           label: Text(translate('Import from recent sessions')),
         ),
       ],
-    ).paddingOnly(top: 4, bottom: 16);
+    ).paddingOnly(top: 4, bottom: 12);
   }
 
-  void _addDeviceDialog(BuildContext context) {
+  void _addDeviceDialog(BuildContext context, {String? initialGroup}) {
+    final model = gFFI.carteiraModel;
     final id = TextEditingController();
     final alias = TextEditingController();
-    final groups = gFFI.carteiraModel.groups.toList();
-    final choice = CarteiraGroupChoice(groups);
+    final groups = model.groups.toList();
+    final choice = CarteiraGroupChoice(groups, current: initialGroup);
+    var saving = false;
+    String? error;
+    String? overwriteId;
     gFFI.dialogManager.show((setState, close, context) {
-      submit() {
-        final idText = id.text.trim();
-        if (idText.isEmpty || !choice.ready) return;
-        gFFI.carteiraModel.addPeer(idText, alias.text.trim(), choice.path,
+      Future<void> submit() async {
+        if (saving) return;
+        final idText = trimID(id.text);
+        if (idText.isEmpty) {
+          setState(() => error = 'Informe o ID do dispositivo.');
+          return;
+        }
+        final problem = choice.validate();
+        if (problem != null) {
+          setState(() => error = problem);
+          return;
+        }
+        if (model.contains(idText) && overwriteId != idText) {
+          final current = model.groupOf(idText);
+          final where = current.isEmpty ? 'Sem rede' : current;
+          setState(() {
+            overwriteId = idText;
+            error =
+                'O ID ${formatID(idText)} já está na carteira ($where). Clique em Atualizar para substituir/mover.';
+          });
+          return;
+        }
+        setState(() {
+          saving = true;
+          error = null;
+        });
+        final ok = await model.addPeer(idText, alias.text.trim(), choice.path,
             newGroups: choice.newGroups);
-        close();
+        if (ok) {
+          close();
+        } else {
+          setState(() {
+            saving = false;
+            error = model.syncError.value ?? 'Não foi possível salvar.';
+          });
+        }
       }
 
       return CustomAlertDialog(
         title: Text(translate('Add device')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 16,
-          children: [
-            TextField(
-              controller: id,
-              decoration: const InputDecoration(labelText: 'ID'),
+        content: SizedBox(
+          width: 380,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 16,
+              children: [
+                TextField(
+                  controller: id,
+                  autofocus: true,
+                  enabled: !saving,
+                  onChanged: (_) {
+                    if (overwriteId != null || error != null) {
+                      setState(() {
+                        overwriteId = null;
+                        error = null;
+                      });
+                    }
+                  },
+                  decoration: const InputDecoration(
+                      labelText: 'ID', hintText: 'Ex.: 318 204 557'),
+                ),
+                TextField(
+                  controller: alias,
+                  enabled: !saving,
+                  decoration: InputDecoration(labelText: translate('Alias')),
+                ),
+                CarteiraGroupPicker(choice: choice, groups: groups),
+                if (error != null)
+                  Text(error!,
+                      style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                          fontSize: 13)),
+              ],
             ),
-            TextField(
-              controller: alias,
-              decoration: InputDecoration(labelText: translate('Alias')),
-            ),
-            CarteiraGroupPicker(choice: choice, groups: groups),
-          ],
+          ),
         ),
         actions: [
-          dialogButton('Cancel', onPressed: close, isOutline: true),
-          dialogButton('OK', onPressed: submit),
+          dialogButton('Cancel',
+              onPressed: saving ? () {} : close, isOutline: true),
+          dialogButton(overwriteId != null ? 'Atualizar' : 'OK',
+              onPressed: saving ? () {} : submit),
         ],
-        onSubmit: submit,
-        onCancel: close,
+        onSubmit: saving ? null : submit,
+        onCancel: saving ? null : close,
       );
     });
   }
 
-  void _renameGroupDialog(BuildContext context, String group) {
-    renameDialog(
-      oldName: group,
-      onSubmit: (String newName) async {
-        if (newName.isNotEmpty && newName != group) {
-          gFFI.carteiraModel.renameGroup(group, newName);
-          showToast(translate('Successful'));
+  /// Dedicated dialog to edit a network (name + section) or a branch (name +
+  /// parent network, allowing moving a branch between networks or promoting it).
+  void _editGroupDialog(BuildContext context, String path) {
+    const promoteToRoot = '\u0000promote';
+    final model = gFFI.carteiraModel;
+    final isBranch = path.contains(carteiraGroupSeparator);
+    final parts = path.split(carteiraGroupSeparator);
+    final oldNetwork = parts.first;
+    final oldBranch =
+        isBranch ? parts.sublist(1).join(carteiraGroupSeparator) : '';
+    final nameController =
+        TextEditingController(text: isBranch ? oldBranch : oldNetwork);
+    final sections = model.networkSections.keys.toList()..sort();
+    final initialSection = isBranch ? '' : (model.sectionOf(oldNetwork) ?? '');
+    var selectedSection = initialSection;
+    final networks = carteiraNetworks(model.groups);
+    var selectedNetwork = oldNetwork;
+    var saving = false;
+    String? error;
+    String? confirmMergeTarget;
+
+    gFFI.dialogManager.show((setState, close, context) {
+      Future<void> submit() async {
+        if (saving) return;
+        final cleaned = cleanCarteiraSegment(nameController.text);
+        if (cleaned.isEmpty) {
+          setState(() => error = isBranch
+              ? 'Informe o nome da filial.'
+              : 'Informe o nome da rede.');
+          return;
         }
-      },
-    );
+        final targetPath = !isBranch
+            ? cleaned
+            : selectedNetwork == promoteToRoot
+                ? cleaned
+                : '$selectedNetwork$carteiraGroupSeparator$cleaned';
+
+        if (model.exceedsMaxGroupLength(targetPath, oldPrefix: path)) {
+          setState(() => error =
+              'O caminho resultante excede $carteiraMaxGroupRunes caracteres.');
+          return;
+        }
+
+        final sectionChanged = !isBranch &&
+            widget.showRecentAndFavorites &&
+            sections.isNotEmpty &&
+            selectedSection != initialSection;
+        if (targetPath == path && !sectionChanged) {
+          close();
+          return;
+        }
+
+        if (targetPath != path &&
+            model.groupExists(targetPath) &&
+            confirmMergeTarget != targetPath) {
+          setState(() {
+            confirmMergeTarget = targetPath;
+            error = isBranch
+                ? 'Já existe "$targetPath". Clique em Unificar para juntar os dispositivos nela.'
+                : 'Já existe a rede "$targetPath". Clique em Unificar para juntar as filiais e dispositivos nela.';
+          });
+          return;
+        }
+
+        setState(() {
+          saving = true;
+          error = null;
+        });
+        final ok = isBranch
+            ? await model.editBranch(path, targetPath)
+            : await model.editNetwork(oldNetwork, cleaned,
+                section: selectedSection, updateSection: sectionChanged);
+        if (ok) {
+          if (targetPath != path) {
+            _migrateToggledPaths(path, targetPath);
+            if (isBranch && selectedNetwork != promoteToRoot) {
+              setState(() => _toggledPaths.add(selectedNetwork));
+            }
+          }
+          close();
+        } else {
+          setState(() {
+            saving = false;
+            error = model.syncError.value ?? 'Não foi possível salvar.';
+          });
+        }
+      }
+
+      return CustomAlertDialog(
+        title: Text(isBranch ? 'Editar filial' : 'Editar rede'),
+        content: SizedBox(
+          width: 380,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 16,
+              children: [
+                if (isBranch)
+                  DropdownMenu<String>(
+                    key: const Key('editar-filial-rede'),
+                    initialSelection: selectedNetwork,
+                    selectOnly: true,
+                    menuHeight: 260,
+                    expandedInsets: EdgeInsets.zero,
+                    inputDecorationTheme: Theme.of(context).inputDecorationTheme,
+                    label: const Text('Rede'),
+                    dropdownMenuEntries: [
+                      for (final n in networks)
+                        DropdownMenuEntry(value: n, label: n),
+                      const DropdownMenuEntry(
+                          value: promoteToRoot,
+                          label: 'Promover para rede independente'),
+                    ],
+                    onSelected: saving
+                        ? null
+                        : (v) => setState(() {
+                              selectedNetwork = v ?? oldNetwork;
+                              confirmMergeTarget = null;
+                              error = null;
+                            }),
+                  ),
+                TextField(
+                  controller: nameController,
+                  autofocus: true,
+                  enabled: !saving,
+                  onChanged: (_) {
+                    if (confirmMergeTarget != null || error != null) {
+                      setState(() {
+                        confirmMergeTarget = null;
+                        error = null;
+                      });
+                    }
+                  },
+                  decoration: InputDecoration(
+                      labelText: isBranch ? 'Nome da filial' : 'Nome da rede'),
+                ),
+                if (!isBranch &&
+                    widget.showRecentAndFavorites &&
+                    sections.isNotEmpty)
+                  DropdownMenu<String>(
+                    key: const Key('editar-rede-secao'),
+                    initialSelection: selectedSection,
+                    selectOnly: true,
+                    menuHeight: 260,
+                    expandedInsets: EdgeInsets.zero,
+                    inputDecorationTheme: Theme.of(context).inputDecorationTheme,
+                    label: const Text('Grupo de redes'),
+                    dropdownMenuEntries: [
+                      const DropdownMenuEntry(
+                          value: '', label: 'Redes sem grupo'),
+                      for (final s in sections)
+                        DropdownMenuEntry(value: s, label: s),
+                    ],
+                    onSelected: saving
+                        ? null
+                        : (v) => setState(() => selectedSection = v ?? ''),
+                  ),
+                if (error != null)
+                  Text(error!,
+                      style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                          fontSize: 13)),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          dialogButton('Cancel',
+              onPressed: saving ? () {} : close, isOutline: true),
+          dialogButton(confirmMergeTarget != null ? 'Unificar' : 'Salvar',
+              onPressed: saving ? () {} : submit),
+        ],
+        onSubmit: saving ? null : submit,
+        onCancel: saving ? null : close,
+      );
+    });
+  }
+
+  /// Confirms deleting a network or branch; when devices are inside, lets the
+  /// technician choose whether to move them out or remove them in one atomic save.
+  void _deleteGroupDialog(BuildContext context, String path, int total) {
+    final model = gFFI.carteiraModel;
+    final isBranch = path.contains(carteiraGroupSeparator);
+    final label = path.split(carteiraGroupSeparator).last;
+    final parentNetwork =
+        isBranch ? path.split(carteiraGroupSeparator).first : '';
+    final subBranches = isBranch
+        ? 0
+        : model.groups
+            .where((g) => g != path && carteiraGroupContains(path, g))
+            .length;
+    // Mode: 'parent' (branch only), 'ungroup', or 'delete'
+    var mode = isBranch ? 'parent' : 'ungroup';
+    var saving = false;
+    String? error;
+
+    gFFI.dialogManager.show((setState, close, context) {
+      Future<void> submit() async {
+        if (saving) return;
+        setState(() {
+          saving = true;
+          error = null;
+        });
+        final ok = total == 0
+            ? await model.removeGroup(path)
+            : mode == 'delete'
+                ? await model.removeGroup(path, deleteDevices: true)
+                : await model.removeGroup(path,
+                    moveDevicesTo: mode == 'parent' ? parentNetwork : '');
+        if (ok) {
+          close();
+        } else {
+          setState(() {
+            saving = false;
+            error = model.syncError.value ?? 'Não foi possível excluir.';
+          });
+        }
+      }
+
+      return CustomAlertDialog(
+        title: Text(isBranch ? 'Excluir filial "$label"?' : 'Excluir rede "$label"?'),
+        content: SizedBox(
+          width: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 8,
+            children: [
+              if (total == 0)
+                Text(subBranches > 0
+                    ? 'Esta rede está sem dispositivos, mas possui $subBranches filial(is) vazia(s) que também serão removidas.'
+                    : isBranch
+                        ? 'A filial vazia será removida da carteira.'
+                        : 'A rede vazia será removida da carteira.')
+              else ...[
+                Text(
+                    '$total dispositivo(s) estão nesta ${isBranch ? 'filial' : 'rede'}. O que deseja fazer com eles?'),
+                if (isBranch)
+                  RadioListTile<String>(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: 'parent',
+                    groupValue: mode,
+                    onChanged:
+                        saving ? null : (v) => setState(() => mode = v!),
+                    title: Text('Mover para a rede "$parentNetwork" e excluir'),
+                  ),
+                RadioListTile<String>(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: 'ungroup',
+                  groupValue: mode,
+                  onChanged: saving ? null : (v) => setState(() => mode = v!),
+                  title: const Text('Mover para "Sem rede" e excluir'),
+                ),
+                RadioListTile<String>(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: 'delete',
+                  groupValue: mode,
+                  onChanged: saving ? null : (v) => setState(() => mode = v!),
+                  title: Text(
+                    'Excluir e remover os $total dispositivo(s) da carteira',
+                    style:
+                        TextStyle(color: Theme.of(context).colorScheme.error),
+                  ),
+                ),
+              ],
+              if (error != null)
+                Text(error!,
+                    style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                        fontSize: 13)),
+            ],
+          ),
+        ),
+        actions: [
+          dialogButton('Cancel',
+              onPressed: saving ? () {} : close, isOutline: true),
+          dialogButton('Excluir', onPressed: saving ? () {} : submit),
+        ],
+        onSubmit: saving ? null : submit,
+        onCancel: saving ? null : close,
+      );
+    });
   }
 }
 
@@ -909,6 +1419,7 @@ class _StartXLoginDialogState extends State<_StartXLoginDialog> {
   final _login = TextEditingController();
   final _password = TextEditingController();
   bool _creating = false;
+  bool _obscurePassword = true;
   String? _formError;
 
   @override
@@ -920,8 +1431,12 @@ class _StartXLoginDialogState extends State<_StartXLoginDialog> {
   }
 
   Future<void> _submit() async {
-    if (_login.text.trim().isEmpty || _password.text.isEmpty) return;
     final model = gFFI.carteiraModel;
+    if (model.syncing.value) return;
+    if (_login.text.trim().isEmpty || _password.text.isEmpty) {
+      setState(() => _formError = 'Informe e-mail e senha.');
+      return;
+    }
     if (_creating) {
       final problem = _name.text.trim().isEmpty
           ? 'Informe o seu nome.'
@@ -932,6 +1447,7 @@ class _StartXLoginDialogState extends State<_StartXLoginDialog> {
       if (problem != null) return;
       await model.signUp(_name.text, _login.text, _password.text);
     } else {
+      setState(() => _formError = null);
       await model.signIn(_login.text, _password.text);
     }
     if (mounted && model.account.value != null) {
@@ -945,49 +1461,68 @@ class _StartXLoginDialogState extends State<_StartXLoginDialog> {
     final model = gFFI.carteiraModel;
     return Obx(() => AlertDialog(
           title: Text(_creating ? 'Criar conta' : 'Entrar na conta'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 16,
-            children: [
-              if (_creating)
+          content: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 16,
+              children: [
+                if (_creating)
+                  TextField(
+                    controller: _name,
+                    autofocus: true,
+                    enabled: !model.syncing.value,
+                    decoration: const InputDecoration(labelText: 'Nome'),
+                  ),
                 TextField(
-                  controller: _name,
-                  autofocus: true,
+                  controller: _login,
+                  autofocus: !_creating,
                   enabled: !model.syncing.value,
-                  decoration: const InputDecoration(labelText: 'Nome'),
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(labelText: 'E-mail'),
                 ),
-              TextField(
-                controller: _login,
-                autofocus: !_creating,
-                enabled: !model.syncing.value,
-                keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(labelText: 'E-mail'),
-              ),
-              TextField(
-                controller: _password,
-                obscureText: true,
-                enabled: !model.syncing.value,
-                onSubmitted: (_) => _submit(),
-                decoration: InputDecoration(
+                TextField(
+                  controller: _password,
+                  obscureText: _obscurePassword,
+                  enabled: !model.syncing.value,
+                  onSubmitted: (_) => _submit(),
+                  decoration: InputDecoration(
                     labelText: 'Senha',
-                    helperText: _creating ? 'Pelo menos 8 caracteres' : null),
-              ),
-              if (_formError ?? model.syncError.value case final error?)
-                Text(error),
-              const SizedBox(height: 8),
-              TextButton(
-                onPressed: model.syncing.value
-                    ? null
-                    : () => setState(() {
-                          _creating = !_creating;
-                          _formError = null;
-                          model.syncError.value = null;
-                        }),
-                child: Text(_creating
-                    ? 'Já tenho conta. Entrar'
-                    : 'Não tem conta? Criar conta'),
-              ),
-            ],
+                    helperText: _creating ? 'Pelo menos 8 caracteres' : null,
+                    suffixIcon: IconButton(
+                      tooltip: _obscurePassword ? 'Mostrar senha' : 'Ocultar senha',
+                      icon: Icon(_obscurePassword
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined),
+                      onPressed: () =>
+                          setState(() => _obscurePassword = !_obscurePassword),
+                    ),
+                  ),
+                ),
+                if (_formError ?? model.syncError.value case final error?)
+                  Text(error,
+                      style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                          fontSize: 13)),
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: model.syncing.value
+                        ? null
+                        : () => setState(() {
+                              _creating = !_creating;
+                              _formError = null;
+                              model.syncError.value = null;
+                            }),
+                    child: Text(_creating
+                        ? 'Já tenho conta. Entrar'
+                        : 'Não tem conta? Criar conta'),
+                  ),
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
@@ -996,7 +1531,12 @@ class _StartXLoginDialogState extends State<_StartXLoginDialog> {
             ),
             FilledButton(
               onPressed: model.syncing.value ? null : _submit,
-              child: Text(_creating ? 'Criar conta' : 'Entrar'),
+              child: model.syncing.value
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : Text(_creating ? 'Criar conta' : 'Entrar'),
             ),
           ],
         ));

@@ -15,23 +15,19 @@ class CarteiraGroupChoice {
 
   CarteiraGroupChoice._(this.network, this.branch);
 
-  /// Starts on [current] (`Network / Branch`, `Network` or ''), or, with no
-  /// current group, on the first network and its first branch.
+  /// Starts on [current] (`Network / Branch`, `Network` or ''), or on "Sem rede"
+  /// when no current group is passed so devices are not silently assigned to the
+  /// first alphabetical client.
   factory CarteiraGroupChoice(List<String> groups, {String? current}) {
-    if (current != null) {
+    if (current != null && current.isNotEmpty) {
       final parts = current.split(carteiraGroupSeparator);
-      return CarteiraGroupChoice._(current.isEmpty ? _none : parts.first,
+      return CarteiraGroupChoice._(parts.first,
           parts.length > 1 ? parts.sublist(1).join(carteiraGroupSeparator) : _none);
     }
-    final networks = carteiraNetworks(groups);
-    if (networks.isEmpty) return CarteiraGroupChoice._(_none, _none);
-    final branches = carteiraBranches(groups, networks.first);
-    return CarteiraGroupChoice._(
-        networks.first, branches.isEmpty ? _none : branches.first);
+    return CarteiraGroupChoice._(_none, _none);
   }
 
-  static String _clean(TextEditingController c) =>
-      c.text.replaceAll('/', '-').trim();
+  static String _clean(TextEditingController c) => cleanCarteiraSegment(c.text);
 
   String get _networkPath => network == _new ? _clean(networkName) : network;
 
@@ -39,6 +35,19 @@ class CarteiraGroupChoice {
   bool get ready =>
       (network != _new || _networkPath.isNotEmpty) &&
       (network == _none || branch != _new || _clean(branchName).isNotEmpty);
+
+  String? validate() {
+    if (network == _new && _networkPath.isEmpty) {
+      return 'Informe o nome da nova rede.';
+    }
+    if (network != _none && branch == _new && _clean(branchName).isEmpty) {
+      return 'Informe o nome da nova filial.';
+    }
+    if (path.runes.length > carteiraMaxGroupRunes) {
+      return 'O caminho da rede/filial excede $carteiraMaxGroupRunes caracteres.';
+    }
+    return null;
+  }
 
   /// The group path to put the device in.
   String get path {
@@ -100,18 +109,18 @@ class _CarteiraGroupPickerState extends State<CarteiraGroupPicker> {
           key: const Key('carteira-rede'),
           initialSelection: choice.network,
           selectOnly: true,
+          menuHeight: 300,
           expandedInsets: EdgeInsets.zero,
           inputDecorationTheme: Theme.of(context).inputDecorationTheme,
           label: const Text('Rede'),
           dropdownMenuEntries: [
-            for (final n in networks) item(n, n),
             item(_none, 'Sem rede'),
             item(_new, '+ Nova rede…'),
+            for (final n in networks) item(n, n),
           ],
           onSelected: (value) => setState(() {
             choice.network = value ?? _none;
-            final first = carteiraBranches(widget.groups, choice.network);
-            choice.branch = first.isEmpty ? _none : first.first;
+            choice.branch = _none;
           }),
         ),
         if (choice.network == _new)
@@ -128,13 +137,14 @@ class _CarteiraGroupPickerState extends State<CarteiraGroupPicker> {
               key: ValueKey('carteira-filial-${choice.network}'),
               initialSelection: choice.branch,
               selectOnly: true,
+              menuHeight: 300,
               expandedInsets: EdgeInsets.zero,
               inputDecorationTheme: Theme.of(context).inputDecorationTheme,
               label: const Text('Filial'),
               dropdownMenuEntries: [
-                for (final b in branches) item(b, b),
                 item(_none, 'Direto na rede'),
                 item(_new, '+ Nova filial…'),
+                for (final b in branches) item(b, b),
               ],
               onSelected: (value) =>
                   setState(() => choice.branch = value ?? _none),

@@ -148,6 +148,12 @@ void runMainApp(bool startService) async {
     if (preset.entries.any((entry) => options[entry.key] != entry.value)) {
       await bind.mainSetOptions(json: jsonEncode({...options, ...preset}));
     }
+    if (kStartXDevEdition == 'technician' &&
+        bind.getLocalFlutterOption(k: 'startx-default-view-style') != 'Y') {
+      await bind.mainSetUserDefaultOption(
+          key: kOptionViewStyle, value: kRemoteViewStyleAdaptive);
+      await bind.setLocalFlutterOption(k: 'startx-default-view-style', v: 'Y');
+    }
   }
   checkUpdate();
   // trigger connection status updater

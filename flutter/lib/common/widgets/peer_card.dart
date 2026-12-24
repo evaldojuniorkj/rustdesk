@@ -875,7 +875,10 @@ abstract class BasePeerCard extends StatelessWidget {
             onSubmit: (String newName) async {
               if (newName != oldName) {
                 if (tab == PeerTabIndex.carteira) {
-                  await gFFI.carteiraModel.renamePeer(id, newName);
+                  final ok = await gFFI.carteiraModel.renamePeer(id, newName);
+                  if (ok && !isTest) {
+                    await bind.mainSetPeerAlias(id: id, alias: newName);
+                  }
                 } else if (tab == PeerTabIndex.ab) {
                   await gFFI.abModel.changeAlias(id: id, alias: newName);
                   await bind.mainSetPeerAlias(id: id, alias: newName);
@@ -935,8 +938,9 @@ abstract class BasePeerCard extends StatelessWidget {
             case PeerTabIndex.group:
               break;
             case PeerTabIndex.carteira:
-              gFFI.carteiraModel.removePeer(id);
-              break;
+              final ok = await gFFI.carteiraModel.removePeer(id);
+              if (ok) showToast(translate('Successful'));
+              return;
           }
           if (tab != PeerTabIndex.ab) {
             showToast(translate('Successful'));
@@ -1639,16 +1643,38 @@ void showCarteiraGroupDialog(Peer peer) {
   final groups = model.groups.toList();
   final choice = CarteiraGroupChoice(groups,
       current: adding ? null : model.groupOf(peer.id));
+  var saving = false;
+  String? error;
   gFFI.dialogManager.show((setState, close, context) {
-    submit() {
-      if (!choice.ready) return;
-      final group = choice.path;
-      if (adding) {
-        model.addPeer(peer.id, peer.alias, group, newGroups: choice.newGroups);
-      } else if (group != model.groupOf(peer.id) || choice.newGroups.isNotEmpty) {
-        model.moveToGroup(peer.id, group, newGroups: choice.newGroups);
+    Future<void> submit() async {
+      if (saving) return;
+      final problem = choice.validate();
+      if (problem != null) {
+        setState(() => error = problem);
+        return;
       }
-      close();
+      final group = choice.path;
+      setState(() {
+        saving = true;
+        error = null;
+      });
+      var ok = true;
+      if (adding) {
+        ok = await model.addPeer(peer.id, peer.alias, group,
+            newGroups: choice.newGroups);
+      } else if (group != model.groupOf(peer.id) ||
+          choice.newGroups.isNotEmpty) {
+        ok = await model.moveToGroup(peer.id, group,
+            newGroups: choice.newGroups);
+      }
+      if (ok) {
+        close();
+      } else {
+        setState(() {
+          saving = false;
+          error = model.syncError.value ?? 'Não foi possível salvar.';
+        });
+      }
     }
 
     return CustomAlertDialog(
@@ -1657,14 +1683,26 @@ void showCarteiraGroupDialog(Peer peer) {
           width: 380,
           child: Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: CarteiraGroupPicker(choice: choice, groups: groups),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 12,
+              children: [
+                CarteiraGroupPicker(choice: choice, groups: groups),
+                if (error != null)
+                  Text(error!,
+                      style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                          fontSize: 13)),
+              ],
+            ),
           )),
       actions: [
-        dialogButton('Cancel', onPressed: close, isOutline: true),
-        dialogButton('OK', onPressed: submit),
+        dialogButton('Cancel', onPressed: saving ? () {} : close, isOutline: true),
+        dialogButton('OK', onPressed: saving ? () {} : submit),
       ],
-      onSubmit: submit,
-      onCancel: close,
+      onSubmit: saving ? null : submit,
+      onCancel: saving ? null : close,
     );
   });
 }

@@ -31,7 +31,6 @@ class _CarteiraSectionDialogState extends State<CarteiraSectionDialog> {
   Future<void> _save({bool dissolve = false}) async {
     final model = widget.model;
     if (_saving || model.syncing.value) return;
-    final signedIn = model.account.value != null;
     final name = _name.text.trim();
     if (!dissolve) {
       if (name.isEmpty) {
@@ -48,20 +47,12 @@ class _CarteiraSectionDialogState extends State<CarteiraSectionDialog> {
       _error = null;
     });
     try {
-      if (dissolve) {
-        await model.removeNetworkSection(widget.previous!);
-      } else {
-        await model.saveNetworkSection(name, _selected,
-            previous: widget.previous);
-      }
+      final ok = dissolve
+          ? await model.removeNetworkSection(widget.previous!)
+          : await model.saveNetworkSection(name, _selected,
+              previous: widget.previous);
       if (!mounted) return;
-      final stored = model.networkSections[name];
-      final saved = dissolve
-          ? !model.networkSections.containsKey(widget.previous)
-          : stored != null &&
-              stored.length == _selected.length &&
-              stored.containsAll(_selected);
-      if (!saved || (signedIn && model.syncError.value != null)) {
+      if (!ok) {
         setState(() => _error =
             model.syncError.value ?? 'Não foi possível salvar o grupo.');
       } else {
@@ -81,46 +72,79 @@ class _CarteiraSectionDialogState extends State<CarteiraSectionDialog> {
       for (final entry in widget.model.networkSections.entries)
         for (final network in entry.value) network: entry.key,
     };
+    final muted = (Theme.of(context).textTheme.bodyMedium?.color ?? Colors.grey)
+        .withOpacity(0.65);
     return AlertDialog(
       title: Text(widget.previous == null
           ? 'Novo grupo de redes'
           : 'Editar grupo de redes'),
       content: SizedBox(
         width: 400,
-        child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             TextField(
               controller: _name,
               autofocus: true,
               enabled: !_saving,
+              onSubmitted: (_) => _save(),
               decoration: InputDecoration(
                   labelText: 'Nome do grupo', errorText: _error),
             ),
-            for (final network in networks)
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(network),
-                subtitle: owners[network] != null &&
-                        owners[network] != widget.previous
-                    ? Text('Grupo atual: ${owners[network]}')
-                    : null,
-                value: _selected.contains(network),
-                onChanged: _saving
-                    ? null
-                    : (checked) => setState(() {
-                          if (checked == true) {
-                            _selected.add(network);
-                          } else {
-                            _selected.remove(network);
-                          }
-                        }),
+            const SizedBox(height: 16),
+            Text('Redes incluídas (${_selected.length})',
+                style: TextStyle(
+                    fontSize: 12, fontWeight: FontWeight.w600, color: muted)),
+            const SizedBox(height: 6),
+            if (networks.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                    'Nenhuma rede criada ainda. Você pode criar o grupo vazio e adicionar redes depois.',
+                    style: TextStyle(fontSize: 13, color: muted)),
+              )
+            else
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 260),
+                child: SingleChildScrollView(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    for (final network in networks)
+                      CheckboxListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(network),
+                        subtitle: owners[network] != null &&
+                                owners[network] != widget.previous
+                            ? Text('Grupo atual: ${owners[network]}')
+                            : null,
+                        value: _selected.contains(network),
+                        onChanged: _saving
+                            ? null
+                            : (checked) => setState(() {
+                                  if (checked == true) {
+                                    _selected.add(network);
+                                  } else {
+                                    _selected.remove(network);
+                                  }
+                                }),
+                      ),
+                  ]),
+                ),
               ),
-          ]),
+            if (widget.previous != null) ...[
+              const SizedBox(height: 8),
+              Text('Desfazer mantém todas as redes e dispositivos intactos.',
+                  style: TextStyle(fontSize: 12, color: muted)),
+            ],
+          ],
         ),
       ),
       actions: [
         if (widget.previous != null)
           TextButton(
+              style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error),
               onPressed: _saving ? null : () => _save(dissolve: true),
               child: const Text('Desfazer grupo')),
         TextButton(
@@ -128,7 +152,12 @@ class _CarteiraSectionDialogState extends State<CarteiraSectionDialog> {
             child: const Text('Cancelar')),
         FilledButton(
             onPressed: _saving ? null : () => _save(),
-            child: const Text('Salvar')),
+            child: _saving
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Text('Salvar')),
       ],
     );
   }

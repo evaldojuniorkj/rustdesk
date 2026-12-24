@@ -318,5 +318,22 @@ void main() {
       expect(m.peers.firstWhere((p) => p.id == 'A').alias, 'Caixa A da conta');
       expect(m.localOnlyCount, 0);
     });
+
+    test('mutação retorna false em erro 409 sem corromper o estado local', () async {
+      binding.options[kOptionCarteiraSession] =
+          jsonEncode({'token': 't1', 'account': 'Ana'});
+      final m = CarteiraModel(null);
+      await http.runWithClient(() async {
+        m.ensureLoaded();
+        await _settle();
+        final ok = await m.renameGroup('Rede', 'Rede Nova');
+        expect(ok, isFalse);
+        expect(m.syncError.value, contains('mudou em outro computador'));
+        expect(m.groups, ['Rede']);
+      }, () => MockClient((req) async {
+            if (req.method == 'PUT') return http.Response('{}', 409);
+            return _json({'revisao': 1, 'dispositivos': [], 'grupos': ['Rede']});
+          }));
+    });
   });
 }

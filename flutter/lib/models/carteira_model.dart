@@ -86,16 +86,22 @@ class CarteiraModel {
     }
   }
 
-  Future<void> _runSync(Future<void> Function() action) async {
-    if (syncing.value) return;
+  Future<bool> _runSync(Future<void> Function() action) async {
+    if (syncing.value) {
+      syncError.value = 'Aguarde a sincronização atual terminar e tente novamente.';
+      return false;
+    }
     syncing.value = true;
     syncError.value = null;
     try {
       await action();
+      return true;
     } on FormatException catch (error) {
       syncError.value = error.message;
+      return false;
     } catch (_) {
       syncError.value = 'Não foi possível sincronizar a carteira.';
+      return false;
     } finally {
       syncing.value = false;
     }
@@ -109,14 +115,14 @@ class CarteiraModel {
     _syncObs();
   }
 
-  Future<void> signIn(String login, String password) => _openSession(
+  Future<bool> signIn(String login, String password) => _openSession(
       '/suporte/entrar', {'login': login.trim(), 'senha': password}, login);
 
-  Future<void> signUp(String name, String email, String password) =>
+  Future<bool> signUp(String name, String email, String password) =>
       _openSession('/suporte/contas',
           {'nome': name.trim(), 'email': email.trim(), 'senha': password}, name);
 
-  Future<void> _openSession(
+  Future<bool> _openSession(
           String path, Map<String, dynamic> body, String fallbackName) =>
       _runSync(() async {
         final session = await _request('POST', path, body: body);
@@ -157,13 +163,14 @@ class CarteiraModel {
     });
   }
 
-  Future<void> _change(void Function(CarteiraData data) apply) {
+  Future<bool> _change(void Function(CarteiraData data) apply) async {
     ensureLoaded();
     final token = _token;
     if (token == null) {
       apply(_data);
       _syncObs();
-      return _save();
+      await _save();
+      return true;
     }
     return _runSync(() async {
       final edited = CarteiraData.deserialize(_data.serialize());
@@ -225,7 +232,7 @@ class CarteiraModel {
       : _local.peers.where((p) => _data.peerById(p.id) == null).length;
 
   /// Adds the local-only devices to the account; the account wins on clashes.
-  Future<void> mergeLocalIntoAccount() => _change((data) {
+  Future<bool> mergeLocalIntoAccount() => _change((data) {
         for (final p in _local.peers) {
           if (data.peerById(p.id) == null) {
             data.addPeer(p.id, p.alias, p.groupName);
@@ -253,49 +260,89 @@ class CarteiraModel {
   Peer toViewPeer(CarteiraPeer cp) {
     final known = knownPeer(cp.id);
     final peer = known != null ? Peer.copy(known) : Peer.fromJson({'id': cp.id});
-    if (cp.alias.isNotEmpty) peer.alias = cp.alias;
+    peer.alias = cp.alias;
     return peer;
   }
 
   Future<void> _save() =>
       bind.setLocalFlutterOption(k: kOptionCarteiraData, v: _data.serialize());
 
+  bool get hasAccount => _token != null;
+
+  String? sectionOf(String network) => _data.sectionOf(network);
+
+  bool groupExists(String path) {
+    ensureLoaded();
+    return _data.groupExists(path);
+  }
+
+  bool exceedsMaxGroupLength(String newPath, {String? oldPrefix}) {
+    ensureLoaded();
+    return _data.exceedsMaxGroupLength(newPath, oldPrefix: oldPrefix);
+  }
+
   /// [newGroups] go in the same save, so a network or branch typed in the
   /// dialog is not lost to a second save running while the first one is.
-  void addPeer(String id, String alias, String groupName,
+  Future<bool> addPeer(String id, String alias, String groupName,
           {List<String> newGroups = const []}) =>
       _change((data) {
         newGroups.forEach(data.addGroup);
         data.addPeer(id, alias, groupName);
       });
 
-  void removePeer(String id) => _change((data) => data.removePeer(id));
+  Future<bool> removePeer(String id) => _change((data) => data.removePeer(id));
 
-  Future<void> renamePeer(String id, String alias) =>
+  Future<bool> renamePeer(String id, String alias) =>
       _change((data) => data.peerById(id)?.alias = alias);
 
-  void moveToGroup(String id, String groupName,
+  Future<bool> moveToGroup(String id, String groupName,
           {List<String> newGroups = const []}) =>
       _change((data) {
         newGroups.forEach(data.addGroup);
         data.moveToGroup(id, groupName);
       });
 
-  void renameGroup(String oldName, String newName) =>
+  Future<bool> renameGroup(String oldName, String newName) =>
       _change((data) => data.renameGroup(oldName, newName));
 
-  void addGroup(String path) => addGroups([path]);
+  Future<bool> editNetwork(String oldName, String newName,
+          {String? section, bool updateSection = false}) =>
+      _change((data) => data.editNetwork(oldName, newName,
+          section: section, updateSection: updateSection));
+
+  Future<bool> editBranch(String oldPath, String newPath) =>
+      _change((data) => data.editBranch(oldPath, newPath));
+
+  Future<bool> addGroup(String path) => addGroups([path]);
 
   /// One save for all: while signed in, a second save during the first is dropped.
-  void addGroups(List<String> paths) =>
-      _change((data) => paths.forEach(data.addGroup));
+  Future<bool> addGroups(List<String> paths, {String? section}) =>
+      _change((data) {
+        paths.forEach(data.addGroup);
+        if (section != null &&
+            section.isNotEmpty &&
+            data.networkSections.containsKey(section) &&
+            paths.isNotEmpty) {
+          final root = paths.first.split(carteiraGroupSeparator).first;
+          for (final members in data.networkSections.values) {
+            members.remove(root);
+          }
+          data.networkSections[section]!.add(root);
+          data.addGroup(root);
+        }
+      });
 
-  void removeGroup(String path) => _change((data) => data.removeGroup(path));
+  Future<bool> removeGroup(String path,
+          {bool deleteDevices = false, String? moveDevicesTo}) =>
+      _change((data) => data.removeGroup(path,
+          deleteDevices: deleteDevices, moveDevicesTo: moveDevicesTo));
 
-  Future<void> saveNetworkSection(String name, Set<String> networks, {String? previous}) =>
-      _change((data) => data.saveNetworkSection(name, networks, previous: previous));
+  Future<bool> saveNetworkSection(String name, Set<String> networks,
+          {String? previous}) =>
+      _change((data) =>
+          data.saveNetworkSection(name, networks, previous: previous));
 
-  Future<void> removeNetworkSection(String name) =>
+  Future<bool> removeNetworkSection(String name) =>
       _change((data) => data.networkSections.remove(name));
 
   bool get hasLocalSectionsToMerge {
@@ -316,8 +363,8 @@ class CarteiraModel {
   }
 
   /// Imports peers from Recent and Favorites that are not in the wallet yet,
-  /// into the ungrouped bucket. Returns how many were imported.
-  int importFromRecentAndFavorites() {
+  /// into the ungrouped bucket. Returns how many were imported, or -1 if sync failed.
+  Future<int> importFromRecentAndFavorites() async {
     ensureLoaded();
     final ffi = parent?.target;
     if (ffi == null) return 0;
@@ -327,14 +374,13 @@ class CarteiraModel {
         if (_data.peerById(p.id) == null) pending.putIfAbsent(p.id, () => p.alias);
       }
     }
-    if (pending.isNotEmpty) {
-      _change((data) {
-        pending.forEach((id, alias) {
-          if (data.peerById(id) == null) data.addPeer(id, alias, '');
-        });
+    if (pending.isEmpty) return 0;
+    final ok = await _change((data) {
+      pending.forEach((id, alias) {
+        if (data.peerById(id) == null) data.addPeer(id, alias, '');
       });
-    }
-    return pending.length;
+    });
+    return ok ? pending.length : -1;
   }
 
   /// Last known peer (online state etc.) from Recent/Favorites, if present.

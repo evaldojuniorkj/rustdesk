@@ -6,6 +6,7 @@ import 'package:flutter_hbb/common/widgets/carteira_view.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
+import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:get/get.dart';
@@ -13,8 +14,10 @@ import 'package:get/get.dart';
 /// Settings of the Start X editions; [onAdvanced] opens the original page.
 class SimpleSettingsView extends StatefulWidget {
   final VoidCallback onAdvanced;
+  final SettingsTabKey? initialTabKey;
 
-  const SimpleSettingsView({Key? key, required this.onAdvanced})
+  const SimpleSettingsView(
+      {Key? key, required this.onAdvanced, this.initialTabKey})
       : super(key: key);
 
   @override
@@ -30,7 +33,24 @@ class _SimpleSettingsViewState extends State<SimpleSettingsView> {
     if (!kStartXCustomerEdition) ('Conta', Icons.person_outline),
     ('Sobre', Icons.info_outline),
   ];
-  var _tab = 'Geral';
+  late var _tab = _tabFor(widget.initialTabKey);
+
+  static String _tabFor(SettingsTabKey? key) => switch (key) {
+        SettingsTabKey.safety => 'Segurança',
+        SettingsTabKey.network => 'Rede',
+        SettingsTabKey.account => kStartXCustomerEdition ? 'Geral' : 'Conta',
+        SettingsTabKey.about => 'Sobre',
+        _ => 'Geral',
+      };
+
+  @override
+  void didUpdateWidget(covariant SimpleSettingsView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialTabKey != oldWidget.initialTabKey &&
+        widget.initialTabKey != null) {
+      _tab = _tabFor(widget.initialTabKey);
+    }
+  }
   // As in the original Security tab: an installed app asks for admin rights
   // (or the unlock PIN) before access options change.
   var _locked = bind.mainIsInstalled();
@@ -110,17 +130,22 @@ class _SimpleSettingsViewState extends State<SimpleSettingsView> {
     ]);
   }
 
-  Widget _navItem(String label, IconData icon) => ListTile(
-        dense: true,
-        selected: label == _tab,
-        selectedColor: MyTheme.brandMid,
-        selectedTileColor: MyTheme.brandMid.withOpacity(0.1),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        leading: Icon(icon, size: 20),
-        minLeadingWidth: 0,
-        title: Text(label, style: const TextStyle(fontSize: 14)),
-        onTap: () => setState(() => _tab = label),
-      );
+  Widget _navItem(String label, IconData icon) {
+    final accent = Theme.of(context).brightness == Brightness.dark
+        ? MyTheme.brandLight
+        : MyTheme.brandMid;
+    return ListTile(
+      dense: true,
+      selected: label == _tab,
+      selectedColor: accent,
+      selectedTileColor: accent.withOpacity(0.12),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      leading: Icon(icon, size: 20),
+      minLeadingWidth: 0,
+      title: Text(label, style: const TextStyle(fontSize: 14)),
+      onTap: () => setState(() => _tab = label),
+    );
+  }
 
   Widget _card(List<Widget> children) => Card(
         elevation: 0,

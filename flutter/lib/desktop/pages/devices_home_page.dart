@@ -7,6 +7,7 @@ import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
 import 'package:flutter_hbb/desktop/pages/support_page.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:get/get.dart';
 
 /// Technician home in the TeamViewer layout: a side menu that switches
 /// between the device tree and the support view.
@@ -60,12 +61,14 @@ class _DevicesHomePageState extends State<DevicesHomePage> {
   Widget _sideMenu() {
     Widget item(
         IconData icon, String label, bool selected, VoidCallback onTap) {
-      final color = selected ? Colors.white : MyTheme.brandLight;
+      final color = selected ? Colors.white : Colors.white70;
       return Material(
         color: selected ? MyTheme.brandMid : Colors.transparent,
         borderRadius: BorderRadius.circular(8),
         child: InkWell(
           borderRadius: BorderRadius.circular(8),
+          hoverColor: Colors.white.withOpacity(0.12),
+          splashColor: Colors.white.withOpacity(0.16),
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -143,19 +146,34 @@ class _DevicesHomePageState extends State<DevicesHomePage> {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 560),
-              child: TextField(
-                controller: peerSearchTextController,
-                onChanged: (value) => peerSearchText.value = value,
-                onSubmitted: (_) => _connect(),
-                decoration: InputDecoration(
-                  isDense: true,
-                  prefixIcon: const Icon(Icons.search, size: 18),
-                  hintText:
-                      'Digite um ID para conectar ou um nome para buscar',
-                  border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8)),
-                ),
-              ),
+              child: Obx(() {
+                final hasText = peerSearchText.value.isNotEmpty;
+                return TextField(
+                  controller: peerSearchTextController,
+                  onChanged: (value) => peerSearchText.value = value,
+                  onSubmitted: (value) {
+                    if (_looksLikeId(value)) _connect();
+                  },
+                  decoration: InputDecoration(
+                    isDense: true,
+                    prefixIcon: const Icon(Icons.search, size: 18),
+                    suffixIcon: hasText
+                        ? IconButton(
+                            tooltip: 'Limpar busca',
+                            icon: const Icon(Icons.close, size: 18),
+                            onPressed: () {
+                              peerSearchTextController.clear();
+                              peerSearchText.value = '';
+                            },
+                          )
+                        : null,
+                    hintText:
+                        'Digite um ID para conectar ou um nome para buscar',
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8)),
+                  ),
+                );
+              }),
             ),
           ),
         ),
@@ -163,6 +181,17 @@ class _DevicesHomePageState extends State<DevicesHomePage> {
         ElevatedButton(onPressed: _connect, child: Text(translate('Connect'))),
       ]),
     );
+  }
+
+  static final _idPattern = RegExp(r'^[\d\s]+(/[rR]|\\[rR])?$');
+  static final _addrPattern = RegExp(r'[@:./\\]');
+
+  bool _looksLikeId(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return false;
+    final digits = trimmed.replaceAll(' ', '');
+    return (_idPattern.hasMatch(trimmed) && digits.length >= 6) ||
+        _addrPattern.hasMatch(trimmed);
   }
 
   void _connect() {

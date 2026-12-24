@@ -533,6 +533,10 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.tap(find.text('Excluir'));
     await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Excluir filial "Filial Vazia"?'), findsOneWidget);
+    await tester.tap(find.text('Excluir').last);
+    await tester.pumpAndSettle();
     expect(find.text('Filial Vazia'), findsNothing);
     expect(find.text('Rede Sem Máquina'), findsOneWidget);
     await unmount(tester);
@@ -632,6 +636,51 @@ void main() {
     await tester.pump();
     expect(model.groupOf('t-auto-2'), 'Padaria Sugestao / Centro');
     await tester.pump(const Duration(milliseconds: 500));
+    await unmount(tester);
+  });
+
+  testWidgets('Editar filial move para outra rede e Excluir rede com dispositivos move para Sem rede',
+      (tester) async {
+    tester.view.physicalSize = const Size(1200, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final model = gFFI.carteiraModel;
+    await model.addPeer('t-mv-1', 'Caixa Move', 'Origem / Filial X');
+    await model.addGroup('Destino');
+    addTearDown(() async {
+      await model.removePeer('t-mv-1');
+      await model.removeGroup('Origem', deleteDevices: true);
+      await model.removeGroup('Destino', deleteDevices: true);
+    });
+    await pumpCarteira(tester);
+    await toggleFolder(tester, 'Origem');
+
+    Finder menuOf(String group) => find.descendant(
+        of: find
+            .ancestor(of: find.text(group), matching: find.byType(InkWell))
+            .first,
+        matching: find.byTooltip('Opções do grupo'));
+
+    // Move branch "Filial X" from "Origem" to "Destino" via "Editar filial".
+    await tester.tap(menuOf('Filial X'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Editar filial'));
+    await tester.pumpAndSettle();
+    await pickFromDropdown(tester, 'editar-filial-rede', 'Destino');
+    await tester.tap(find.text('Salvar'));
+    await tester.pumpAndSettle();
+    expect(model.groupOf('t-mv-1'), 'Destino / Filial X');
+
+    // Delete "Destino" (which has 1 device) choosing "Mover para Sem rede e excluir".
+    await tester.tap(menuOf('Destino'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Excluir'));
+    await tester.pumpAndSettle();
+    expect(find.text('Excluir rede "Destino"?'), findsOneWidget);
+    await tester.tap(find.text('Excluir').last);
+    await tester.pumpAndSettle();
+    expect(model.groupOf('t-mv-1'), '');
+    expect(model.groups, isNot(contains('Destino')));
     await unmount(tester);
   });
 }

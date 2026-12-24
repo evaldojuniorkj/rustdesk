@@ -24,6 +24,7 @@ import '../../common/shared_state.dart';
 import './popup_menu.dart';
 import './kb_layout_type_chooser.dart';
 import './session_toolbar_labels.dart';
+import './remote_monitor_tabs.dart';
 import 'package:flutter_hbb/utils/scale.dart';
 import 'package:flutter_hbb/common/widgets/custom_scale_base.dart';
 
@@ -1086,6 +1087,16 @@ class _MonitorMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The names only fit along a horizontal toolbar.
+    if (usesRemoteMonitorTabs(ffi.connType) &&
+        _monitorMenuQuarterTurns(edge) == 0) {
+      return Obx(() => RemoteMonitorButtons(
+            count: ffi.ffiModel.pi.displaysCount.value,
+            current: CurrentDisplayState.find(id).value,
+            showAll: supportIndividualWindows,
+            onSelect: (i) => onPressed(i, ffi.ffiModel.pi, true),
+          ));
+    }
     final child = showMonitorsToolbar
         ? buildMultiMonitorMenu(context)
         : Obx(() => buildMonitorMenu(context));

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../common.dart';
 import '../../consts.dart';
 
 /// Monitor tabs belong to a single viewer and share its remote connection.
@@ -30,7 +31,7 @@ class _RemoteMonitorTabsState extends State<RemoteMonitorTabs> {
   }
 
   String _label(int index) =>
-      index == kAllDisplayValue ? 'Todas as telas' : 'Tela ${index + 1}';
+      index == kAllDisplayValue ? 'Todos os monitores' : 'Monitor ${index + 1}';
 
   void _close(int display, List<int> tabs) {
     if (display == widget.current) {
@@ -104,7 +105,7 @@ class _RemoteMonitorTabsState extends State<RemoteMonitorTabs> {
               if (_closed.isNotEmpty)
                 PopupMenuButton<int>(
                   icon: const Icon(Icons.add, size: 18),
-                  tooltip: 'Reabrir tela',
+                  tooltip: 'Reabrir monitor',
                   onSelected: widget.onSelect,
                   itemBuilder: (_) => [
                     for (int i = 0; i < widget.count; i++)
@@ -113,6 +114,78 @@ class _RemoteMonitorTabsState extends State<RemoteMonitorTabs> {
                   ],
                 ),
             ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One toolbar button per remote monitor: a single click shows it.
+class RemoteMonitorButtons extends StatelessWidget {
+  const RemoteMonitorButtons({
+    super.key,
+    required this.count,
+    required this.current,
+    required this.showAll,
+    required this.onSelect,
+  });
+
+  final int count;
+  final int current;
+  final bool showAll;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < count; i++)
+            _button(context, i, Icons.monitor,
+                // Names would push the other buttons out of the toolbar.
+                count > 3 ? '${i + 1}' : 'Monitor ${i + 1}'),
+          if (showAll)
+            _button(context, kAllDisplayValue, Icons.grid_view, 'Todos'),
+        ],
+      );
+
+  Widget _button(
+      BuildContext context, int display, IconData icon, String label) {
+    final selected = display == current;
+    final color =
+        selected ? Colors.white : Theme.of(context).colorScheme.onSurface;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+        child: Material(
+          color: selected ? MyTheme.brandMid : Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+            side: BorderSide(
+                color: selected
+                    ? MyTheme.brandMid
+                    : Theme.of(context).colorScheme.outline),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () {
+              if (!selected) onSelect(display);
+            },
+            child: Container(
+              height: 32,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(icon, size: 18, color: color),
+                const SizedBox(width: 6),
+                Text(label,
+                    style: TextStyle(
+                        color: color,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500)),
+              ]),
+            ),
           ),
         ),
       ),

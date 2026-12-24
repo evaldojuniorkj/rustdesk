@@ -81,39 +81,62 @@ void main() {
             });
       },
     ))));
-    expect(find.text('Tela 1'), findsOneWidget);
-    await tester.tap(find.text('Tela 2'));
+    expect(find.text('Monitor 1'), findsOneWidget);
+    await tester.tap(find.text('Monitor 2'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Tela 2'));
+    await tester.tap(find.text('Monitor 2'));
     expect(switches, [1]);
-    await tester.tap(find.byTooltip('Fechar Tela 2'));
+    await tester.tap(find.byTooltip('Fechar Monitor 2'));
     await tester.pumpAndSettle();
-    expect(find.text('Tela 2'), findsNothing);
+    expect(find.text('Monitor 2'), findsNothing);
     expect(display, 0);
-    await tester.tap(find.byTooltip('Reabrir tela'));
+    await tester.tap(find.byTooltip('Reabrir monitor'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Tela 2'));
+    await tester.tap(find.text('Monitor 2'));
     await tester.pumpAndSettle();
     expect(display, 1);
-    await tester.tap(find.byTooltip('Fechar Tela 2'));
+    await tester.tap(find.byTooltip('Fechar Monitor 2'));
     await tester.pumpAndSettle();
     // Selecting the closed monitor from the toolbar or a shortcut reopens it.
     update(() => display = 1);
     await tester.pumpAndSettle();
-    expect(find.text('Tela 2'), findsOneWidget);
+    expect(find.text('Monitor 2'), findsOneWidget);
     update(() {
       count = 2;
       display = kAllDisplayValue;
     });
     await tester.pumpAndSettle();
-    expect(find.text('Tela 3'), findsNothing);
-    expect(find.text('Todas as telas'), findsOneWidget);
-    await tester.tap(find.text('Tela 1'));
+    expect(find.text('Monitor 3'), findsNothing);
+    expect(find.text('Todos os monitores'), findsOneWidget);
+    await tester.tap(find.text('Monitor 1'));
     await tester.pumpAndSettle();
     expect(display, 0);
     update(() => count = 1);
     await tester.pumpAndSettle();
     expect(find.byType(TabBar), findsNothing);
+  });
+
+  testWidgets('one click on a toolbar button shows that monitor',
+      (tester) async {
+    var display = 0;
+    final switches = <int>[];
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: StatefulBuilder(
+      builder: (_, setState) => RemoteMonitorButtons(
+          count: 2,
+          current: display,
+          showAll: true,
+          onSelect: (value) {
+            switches.add(value);
+            setState(() => display = value);
+          }),
+    ))));
+    await tester.tap(find.text('Monitor 2'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Monitor 2'));
+    await tester.tap(find.text('Todos'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Monitor 1'));
+    expect(switches, [1, kAllDisplayValue, 0]);
   });
 
   testWidgets(

@@ -2901,6 +2901,10 @@ impl LoginConfigHandler {
         self.hash = hash;
     }
 
+    pub(crate) fn takes_support_password(&self) -> bool {
+        !self.hash.support_key.is_empty()
+    }
+
     /// Initialize the login config handler.
     ///
     /// # Arguments
@@ -4893,16 +4897,26 @@ async fn send_support_login(
     Ok(true)
 }
 
-/// Keeps the support password for this session, and for the next ones when asked to remember it.
-async fn take_support_password(
+/// Logs in with a typed password when it is this peer's support password, and keeps it for this
+/// session, or for the next ones when asked to remember it. Returns false when it is another password.
+async fn login_with_typed_support_password(
     lc: &Arc<RwLock<LoginConfigHandler>>,
+    os_username: String,
+    os_password: String,
     password: &str,
     remember: bool,
-) -> bool {
+    trust: &mut crate::trusted_devices::client::Session,
+    peer: &mut Stream,
+) -> ResultType<bool> {
     let hash = lc.read().unwrap().hash.clone();
-    let Some(secret) = crate::support_key::secret_from_password(&hash, password).await else {
-        return false;
+    let Some(secret) = crate::support_key::secret_from_password(&hash, password).await? else {
+        return Ok(false);
     };
+    lc.write().unwrap().support_secret = Some(secret.clone());
+    if !send_support_login(lc, os_username, os_password, trust, peer).await? {
+        lc.write().unwrap().support_secret = None;
+        bail!("A senha do suporte só funciona pelo ID do cliente, em conexão segura. Conecte de novo pelo ID, sem usar IP nem outro servidor.");
+    }
     if remember {
         if let Err(error) = crate::support_key::remember(&secret) {
             log::error!("Failed to remember the support password: {error}");
@@ -4910,8 +4924,9 @@ async fn take_support_password(
     }
     let mut lc = lc.write().unwrap();
     lc.password.clear();
-    lc.support_secret = Some(secret);
-    true
+    // The password saved for this peer, if any, was refused: otherwise none would have been typed.
+    lc.remember = false;
+    Ok(true)
 }
 
 /// Handle login request made from ui.
@@ -4933,9 +4948,24 @@ pub async fn handle_login_from_ui(
     trust: &mut crate::trusted_devices::client::Session,
     peer: &mut Stream,
 ) -> ResultType<()> {
-    if (password.is_empty() || take_support_password(&lc, &password, remember).await)
-        && send_support_login(&lc, os_username.clone(), os_password.clone(), trust, peer).await?
-    {
+    let request_approval = lc.read().unwrap().skips_saved_password();
+    let is_support_login = if request_approval {
+        false
+    } else if password.is_empty() {
+        send_support_login(&lc, os_username.clone(), os_password.clone(), trust, peer).await?
+    } else {
+        login_with_typed_support_password(
+            &lc,
+            os_username.clone(),
+            os_password.clone(),
+            &password,
+            remember,
+            trust,
+            peer,
+        )
+        .await?
+    };
+    if is_support_login {
         return Ok(());
     }
     let mut hash_password = if password.is_empty() {

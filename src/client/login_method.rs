@@ -30,12 +30,22 @@ impl LoginConfigHandler {
 
 #[cfg(all(test, feature = "flutter"))]
 mod tests {
-    use crate::{client, flutter::FlutterHandler, ui_session_interface::Session};
-    use base::message_proto::{Hash, Message, PeerInfo};
+    use crate::{
+        client,
+        flutter::FlutterHandler,
+        support_key::{self, derive},
+        ui_session_interface::Session,
+    };
+    use base::message_proto::{Hash, LoginRequest, Message, PeerInfo};
     use hbb_common::{
-        config::PeerConfig, protobuf::Message as _, rendezvous_proto::ConnType, tcp::FramedStream,
+        config::PeerConfig,
+        protobuf::Message as _,
+        rendezvous_proto::ConnType,
+        sodiumoxide::crypto::{secretbox, sign},
+        tcp::FramedStream,
         tokio, Stream,
     };
+    use sha2::{Digest, Sha256};
 
     async fn connection() -> (Stream, Stream) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -270,5 +280,153 @@ mod tests {
         let saved = PeerConfig::load(&id).password;
         PeerConfig::remove(&id);
         assert_eq!(saved, config.password);
+    }
+
+    /// A session with a customer that takes the support password, and the customer's end.
+    async fn customer(id: &str, is_secured: bool) -> (Session<FlutterHandler>, Hash, Stream, Stream) {
+        let session = Session::<FlutterHandler>::default();
+        session.lc.write().unwrap().id = id.to_owned();
+        let (mut stream, mut peer) = connection().await;
+        if is_secured {
+            let key = secretbox::gen_key();
+            stream.set_key(key.clone());
+            peer.set_key(key);
+        }
+        let hash = Hash {
+            salt: "salt".into(),
+            challenge: "challenge".into(),
+            support_key: support_keys().0 .0.to_vec().into(),
+            ..Default::default()
+        };
+        (session, hash, stream, peer)
+    }
+
+    fn support_keys() -> (sign::PublicKey, sign::SecretKey) {
+        derive::key_pair("senha do suporte").unwrap()
+    }
+
+    async fn received_login(peer: &mut Stream) -> LoginRequest {
+        let bytes = peer.next_timeout(3000).await.unwrap().unwrap();
+        Message::parse_from_bytes(&bytes)
+            .unwrap()
+            .login_request()
+            .clone()
+    }
+
+    #[tokio::test]
+    async fn typed_support_password_is_only_used_by_id_over_a_secure_connection() {
+        for (id, is_secured, is_accepted) in [
+            ("111", true, true),
+            ("111", false, false),
+            ("192.168.0.10", true, false),
+            ("111@outro.servidor", true, false),
+        ] {
+            let (session, hash, mut stream, mut peer) = customer(id, is_secured).await;
+            let mut trust = Default::default();
+            assert!(
+                client::handle_hash(
+                    session.lc.clone(),
+                    "",
+                    hash.clone(),
+                    &session,
+                    &mut trust,
+                    &mut stream,
+                )
+                .await
+            );
+            // Nothing typed yet: the customer can only click to accept.
+            let login = received_login(&mut peer).await;
+            assert!(login.password.is_empty() && login.support_signature.is_empty());
+
+            let was_remembered = support_key::is_remembered();
+            let result = client::handle_login_from_ui(
+                session.lc.clone(),
+                String::new(),
+                String::new(),
+                "senha do suporte".into(),
+                !is_accepted,
+                &mut trust,
+                &mut stream,
+            )
+            .await;
+            assert_eq!(result.is_ok(), is_accepted, "{id} {is_secured}");
+            if is_accepted {
+                let login = received_login(&mut peer).await;
+                assert!(login.password.is_empty());
+                assert!(support_key::verify_login(id, &hash, &login.support_signature));
+            } else {
+                assert!(peer.next_timeout(50).await.is_none());
+                assert_eq!(support_key::is_remembered(), was_remembered);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn request_approval_never_uses_the_support_password() {
+        for is_terminal_admin in [false, true] {
+            let (session, hash, mut stream, mut peer) = customer("111", true).await;
+            {
+                let mut lc = session.lc.write().unwrap();
+                lc.support_secret = Some(support_keys().1);
+                assert!(lc.set_login_method("request-approval"));
+                if is_terminal_admin {
+                    lc.conn_type = ConnType::TERMINAL;
+                    lc.is_terminal_admin = true;
+                }
+            }
+            let mut trust = Default::default();
+            assert!(
+                client::handle_hash(
+                    session.lc.clone(),
+                    "",
+                    hash,
+                    &session,
+                    &mut trust,
+                    &mut stream,
+                )
+                .await
+            );
+            if is_terminal_admin {
+                client::handle_login_from_ui(
+                    session.lc.clone(),
+                    "administrator".into(),
+                    "os password".into(),
+                    String::new(),
+                    false,
+                    &mut trust,
+                    &mut stream,
+                )
+                .await
+                .unwrap();
+            }
+            let login = received_login(&mut peer).await;
+            assert!(login.password.is_empty() && login.support_signature.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn customer_own_password_keeps_working_next_to_the_support_password() {
+        // By IP too, where the support password is refused.
+        let (session, hash, mut stream, mut peer) = customer("192.168.0.10", false).await;
+        session.lc.write().unwrap().set_hash(hash);
+        client::handle_login_from_ui(
+            session.lc.clone(),
+            String::new(),
+            String::new(),
+            "senha do cliente".into(),
+            true,
+            &mut Default::default(),
+            &mut stream,
+        )
+        .await
+        .unwrap();
+        let login = received_login(&mut peer).await;
+        let salted = Sha256::digest(b"senha do clientesalt");
+        let expected = Sha256::digest([&salted[..], b"challenge"].concat());
+        assert_eq!(login.password[..], expected[..]);
+        assert!(login.support_signature.is_empty());
+        assert!(session.lc.read().unwrap().remember);
+        // The box that remembers opens unticked, as it could be the support password this time.
+        assert!(!session.get_remember());
     }
 }

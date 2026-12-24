@@ -1054,6 +1054,10 @@ _connectDialog(
         dense: true,
         controlAffinity: ListTileControlAffinity.leading,
         title: Text(desc),
+        subtitle: kStartXDevEdition.isEmpty
+            ? null
+            : const Text(
+                'Se for a senha do suporte, vale para todos os clientes.'),
         value: remember,
         onChanged: onChanged,
       );

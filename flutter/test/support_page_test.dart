@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 class _Binding extends Fake implements RustdeskImpl {
   bool permanentPasswordSet = false;
+  String approveMode = '';
   final connected = <String>[];
 
   @override
@@ -19,6 +20,10 @@ class _Binding extends Fake implements RustdeskImpl {
         'is-remote-modify-enabled-by-control-permissions' => 'false',
         _ => '',
       };
+
+  @override
+  String mainGetOptionSync({required String key, dynamic hint}) =>
+      key == 'approve-mode' ? approveMode : '';
 
   /// The first call `connect` makes; never completes, so no window opens.
   @override
@@ -111,10 +116,19 @@ void main() {
   testWidgets('com senha cadastrada avisa o acesso não supervisionado',
       (tester) async {
     binding.permanentPasswordSet = true;
-    addTearDown(() => binding.permanentPasswordSet = false);
+    addTearDown(() {
+      binding.permanentPasswordSet = false;
+      binding.approveMode = '';
+    });
     await pumpSupport(tester);
     expect(find.text('Acesso não supervisionado ligado'), findsOneWidget);
     expect(find.text('Acesso só com a sua aprovação'), findsNothing);
+    expect(find.textContaining('para você aceitar'), findsNothing);
+
+    binding.approveMode = 'click';
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(find.text('Acesso só com a sua aprovação'), findsOneWidget);
   });
 
   testWidgets('conecta pelo ID digitado e pelas 4 sessões mais recentes',

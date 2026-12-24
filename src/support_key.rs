@@ -4,7 +4,7 @@
 //! The technician types the password, which gives back the secret key, and the login challenge is
 //! signed with it: neither the installer nor the connection ever carries the password.
 
-mod derive;
+pub(crate) mod derive;
 
 use base::message_proto::Hash;
 use hbb_common::{
@@ -57,15 +57,21 @@ pub fn verify_login(id: &str, hash: &Hash, signature: &[u8]) -> bool {
 }
 
 /// The secret key when `password` is the support password of the peer that sent `hash`.
-pub async fn secret_from_password(hash: &Hash, password: &str) -> Option<sign::SecretKey> {
+/// Failing to find out is an error: taking it for another password would send its hash.
+pub async fn secret_from_password(
+    hash: &Hash,
+    password: &str,
+) -> ResultType<Option<sign::SecretKey>> {
     if hash.support_key.is_empty() {
-        return None;
+        return Ok(None);
     }
     let password = password.to_owned();
-    let (public, secret) = tokio::task::spawn_blocking(move || derive::key_pair(&password))
-        .await
-        .ok()??;
-    (public.0[..] == hash.support_key[..]).then_some(secret)
+    let Some((public, secret)) =
+        tokio::task::spawn_blocking(move || derive::key_pair(&password)).await?
+    else {
+        bail!("Falta memória neste computador para conferir a senha. Feche outros programas e conecte de novo.");
+    };
+    Ok((public.0[..] == hash.support_key[..]).then_some(secret))
 }
 
 /// Signs only for a peer that takes this key, over a connection whose identity was verified by our
@@ -135,11 +141,18 @@ mod tests {
     async fn only_the_support_password_opens_the_computer() {
         let (public, _) = derive::key_pair("senha do suporte").unwrap();
         let sent = hash(&public, "a");
-        assert!(secret_from_password(&sent, "outra senha").await.is_none());
+        assert!(secret_from_password(&sent, "outra senha")
+            .await
+            .unwrap()
+            .is_none());
         assert!(secret_from_password(&Hash::new(), "senha do suporte")
             .await
+            .unwrap()
             .is_none());
-        let secret = secret_from_password(&sent, "senha do suporte").await.unwrap();
+        let secret = secret_from_password(&sent, "senha do suporte")
+            .await
+            .unwrap()
+            .unwrap();
         let signature = sign_login("111", &sent, true, Some(&secret)).unwrap();
         assert!(verify_login("111", &sent, &signature));
         // Another customer, a replayed answer, another password and no answer at all.

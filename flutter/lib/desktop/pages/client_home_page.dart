@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/peers_view.dart';
+import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/connection_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
@@ -49,9 +52,28 @@ class _ClientHomeViewState extends State<ClientHomeView> {
   // mouse, so an accepted session cannot set an unattended password.
   final _block = false.obs;
   var _tab = 0;
+  var _supportEnters = false;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    // Also picks up a change made in Settings, which notifies nothing.
+    _timer = periodic_immediate(const Duration(seconds: 1), _refresh);
+  }
+
+  Future<void> _refresh() async {
+    final enters =
+        await bind.mainGetCommon(key: 'support-password-set') == 'true' &&
+            bind.mainGetOptionSync(key: kOptionApproveMode) != 'click';
+    if (mounted && enters != _supportEnters) {
+      setState(() => _supportEnters = enters);
+    }
+  }
 
   @override
   void dispose() {
+    _timer?.cancel();
     _remoteId.dispose();
     super.dispose();
   }
@@ -212,8 +234,13 @@ class _ClientHomeViewState extends State<ClientHomeView> {
 
   Widget _tiles() {
     return Wrap(spacing: 8, runSpacing: 8, children: [
-      _tile(MyTheme.brandDark, Colors.white, 'Precisa de ajuda?',
-          'Passe seu endereço ao técnico da Start X e clique em Aceitar quando o pedido aparecer. Não precisa de senha.'),
+      _tile(
+          MyTheme.brandDark,
+          Colors.white,
+          'Precisa de ajuda?',
+          _supportEnters
+              ? 'Passe seu endereço ao técnico da Start X. Ele pode entrar com a senha do suporte, sem você aceitar. Para desligar, abra Configurações → Segurança.'
+              : 'Passe seu endereço ao técnico da Start X e clique em Aceitar quando o pedido aparecer. Não precisa de senha.'),
       if (isWindows && !bind.isDisableInstallation() && !bind.mainIsInstalled())
         _tile(MyTheme.brandWarn, Colors.black87, 'Instalar o RustDesk', null,
             action: 'Instalar neste computador…', onTap: () async {

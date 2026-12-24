@@ -240,7 +240,7 @@ class _SimpleSettingsViewState extends State<SimpleSettingsView> {
           title: const Text('Acesso com aprovação'),
           subtitle: const Text(
               'Sem senha, como no AnyDesk: quem pede acesso espera você clicar em Aceitar.'),
-          trailing: _pill('Sempre ligado'),
+          trailing: _pill('Disponível'),
         ),
         if (_support) ..._supportUnattended(canSetPassword),
         if (!_support)

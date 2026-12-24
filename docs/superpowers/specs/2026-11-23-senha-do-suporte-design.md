@@ -47,14 +47,30 @@ The support team installs the customer edition on its customers' computers and w
 
 - **Why.** The password was in plain text inside the customer binary, so one installer was enough to open every customer.
 - **The build.** `RUSTDESK_SUPPORT_PASSWORD` stays the only setting. `build.rs` derives an ed25519 key pair from it (argon2id, `src/support_key/derive.rs`) and hands only the public key to the compiler. It warns about passwords under 12 characters.
-- **The login.** The customer sends the public key with its challenge (`Hash.support_key`). The technician's app derives the secret key from the typed password and signs the challenge together with the customer's ID (`LoginRequest.support_signature`). The password and its hash are never sent. This replaces `support_password_matches`.
-- **Remembering.** "Remember password" keeps the secret key, encrypted, on the technician's computer and applies to every customer. Configurações → Segurança can forget it.
+- **The login.** The customer sends the public key with its challenge (`Hash.support_key`). The technician's app derives the secret key from the typed password and signs the challenge together with the customer's ID (`LoginRequest.support_signature`). This replaces `support_password_matches`.
+- **When it cannot sign.** Typing the support password over an IP address, `id@server` or an unsecured connection sends nothing and shows an error. So does running out of memory while deriving the key. "Request approval" sessions never use the support password, not even a remembered one.
+- **Remembering.** "Remember password" keeps the secret key on the technician's computer and applies to every customer; the dialog says so, and its box starts unticked for customers that take the support password. Configurações → Segurança can forget it. The key is encrypted only with this machine's identifier, so whoever can read the technician's files on that computer can recover it.
 - **Compatibility.** Customers with an older installer still take their old password, typed in the same dialog.
+- **The editions.** `build.py` passes the password to the compiler only when `START_X_DEV_EDITION` is `customer`, and prints a warning when it leaves it out. Running `cargo build` directly skips this check.
+
+What the technician's app sends:
+
+| Case | Sent |
+| --- | --- |
+| Support password, new customer, by ID on our server, secured | The signature. Neither the password nor its hash. |
+| Support password, new customer, by IP, `id@server` or unsecured | Nothing. |
+| Support password, older customer | RustDesk's usual fast hash of the password (SHA-256 with the customer's salt and challenge). |
+| The customer's own password | The same usual hash, by ID or by IP. |
+| "Request approval" | No password, hash or signature. |
 
 ## Known limits
 
 - The public key allows guessing passwords offline. Each guess is slow and takes 256 MB of memory, but the password must still be long and random.
-- The support password works by ID on our own server. It is not sent to an IP address or to `id@server`, whose identity cannot be verified.
+- A tampered customer, or anyone answering at an IP address, can leave out `Hash.support_key` and pass for an older installer. The typed password then goes as the fast hash, which is much easier to guess offline. This is the price of still reaching older installers.
+- The hash of the old password, remembered for a customer before its update, is still sent on its own when the app connects again: it looks the same as the hash of a customer's own password. The new customer refuses it, and signing in with the typed support password deletes it from this computer. A copy in the personal address book is not deleted. A remembered support key is used first, so the hash is not sent when the app can sign.
+- A technician's app older than this change cannot use the support password on a new customer. Update the technicians first.
+- The support password works only by ID on our own server, because the identity behind an IP address or `id@server` cannot be verified.
+- Cargo writes the value of `RUSTDESK_SUPPORT_PASSWORD` in plain text under `target/` on the build computer. Treat that folder as secret.
 - The password in use before this change was kept (user's decision), although older installers carry it in plain text.
 - Whoever knows the password keeps access until customers get an installer with a new one.
 - The connection window still appears on every connection; it closes by itself once the password is accepted.

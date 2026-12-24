@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/formatter/id_formatter.dart';
+import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
@@ -44,8 +45,11 @@ class _SupportViewState extends State<SupportView> {
 
   Future<void> _refresh() async {
     final set =
-        await bind.mainGetCommon(key: 'permanent-password-set') == 'true';
-    if (mounted) setState(() => _unattended = set);
+        await bind.mainGetCommon(key: 'permanent-password-set') == 'true' ||
+            await bind.mainGetCommon(key: 'support-password-set') == 'true';
+    final on =
+        set && bind.mainGetOptionSync(key: kOptionApproveMode) != 'click';
+    if (mounted) setState(() => _unattended = on);
   }
 
   void _connect({bool files = false}) {
@@ -162,7 +166,9 @@ class _SupportViewState extends State<SupportView> {
   Widget _allowCard() {
     return _card('Permitir controle remoto', [
       Text(
-          'Passe o ID para quem vai acessar este computador. Não tem senha: cada acesso aparece aqui para você aceitar.',
+          _unattended
+              ? 'Passe o ID para quem vai acessar este computador.'
+              : 'Passe o ID para quem vai acessar este computador. Cada acesso aparece aqui para você aceitar.',
           style: TextStyle(color: _muted)),
       _label('Seu ID'),
       Row(children: [
@@ -184,7 +190,7 @@ class _SupportViewState extends State<SupportView> {
       ]),
       _unattended
           ? _row(Icons.shield_outlined, 'Acesso não supervisionado ligado',
-              'Quem tiver a senha cadastrada entra sem você aceitar.')
+              'Quem tiver a senha entra sem você aceitar.')
           : _row(Icons.shield_outlined, 'Acesso só com a sua aprovação',
               'Ninguém entra sem você clicar em Aceitar.'),
       TextButton(

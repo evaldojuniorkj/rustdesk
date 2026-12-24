@@ -517,7 +517,9 @@ impl<T: InvokeUiSession> Session<T> {
     }
 
     pub fn get_remember(&self) -> bool {
-        self.lc.read().unwrap().remember
+        let lc = self.lc.read().unwrap();
+        // Remembering the support password opens every customer, so that box never starts ticked.
+        lc.remember && !lc.takes_support_password()
     }
 
     #[cfg(not(feature = "flutter"))]

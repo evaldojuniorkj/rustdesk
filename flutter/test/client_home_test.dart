@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 class _Binding extends Fake implements RustdeskImpl {
   bool permanentPasswordSet = false;
+  bool supportPasswordSet = false;
+  String approveMode = '';
 
   /// True while a remote controller is moving the mouse on this computer.
   bool remoteMouse = false;
@@ -17,9 +19,14 @@ class _Binding extends Fake implements RustdeskImpl {
   Future<String> mainGetCommon({required String key, dynamic hint}) async =>
       switch (key) {
         'permanent-password-set' => '$permanentPasswordSet',
+        'support-password-set' => '$supportPasswordSet',
         'is-remote-modify-enabled-by-control-permissions' => 'false',
         _ => '',
       };
+
+  @override
+  String mainGetOptionSync({required String key, dynamic hint}) =>
+      key == 'approve-mode' ? approveMode : '';
 
   @override
   Future<void> mainCheckMouseTime({dynamic hint}) async {}
@@ -80,6 +87,8 @@ void main() {
     gFFI.serverModel.serverPasswd.text = 'k7m2xq';
     await tester.pumpWidget(
         const MaterialApp(home: Scaffold(body: ClientHomeView())));
+    // Runs the first refresh, which periodic_immediate defers by zero time.
+    await tester.pump(Duration.zero);
     await tester.pump();
   }
 
@@ -146,5 +155,29 @@ void main() {
     expect(find.text('Acesso não supervisionado'), findsNothing);
     expect(find.byTooltip('Acesso não supervisionado'), findsNothing);
     expect(find.text('Desligar…'), findsNothing);
+  });
+
+  testWidgets('avisa quando o técnico entra sem o cliente aceitar',
+      (tester) async {
+    final accept = find.textContaining('clique em Aceitar');
+    final enters = find.textContaining('pode entrar com a senha do suporte');
+    await pumpClient(tester);
+    expect(accept, findsOneWidget);
+
+    binding.supportPasswordSet = true;
+    addTearDown(() {
+      binding.supportPasswordSet = false;
+      binding.approveMode = '';
+    });
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(enters, findsOneWidget);
+    expect(accept, findsNothing);
+
+    binding.approveMode = 'click';
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(accept, findsOneWidget);
+    expect(enters, findsNothing);
   });
 }

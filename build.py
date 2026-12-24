@@ -1025,6 +1025,13 @@ def load_env_file():
     print(f'.env loaded: {", ".join(loaded) or "-"}; kept from the shell: {", ".join(kept) or "-"}')
 
 
+def keep_support_password_to_the_customer_edition():
+    if os.environ.get('START_X_DEV_EDITION') == 'customer':
+        return
+    if os.environ.pop('RUSTDESK_SUPPORT_PASSWORD', None):
+        print('WARNING: RUSTDESK_SUPPORT_PASSWORD left out of this build: START_X_DEV_EDITION is not "customer"')
+
+
 def main():
     global skip_cargo
     parser = make_parser()
@@ -1044,6 +1051,7 @@ def main():
         return
 
     load_env_file()
+    keep_support_password_to_the_customer_edition()
     if os.path.exists(exe_path):
         os.unlink(exe_path)
     if os.path.isfile('/usr/bin/pacman'):

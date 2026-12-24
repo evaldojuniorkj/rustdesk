@@ -105,6 +105,8 @@ pub struct RdpSessionInfo {
     pub session: dbus::Path<'static>,
     pub is_support_restore_token: bool,
     pub resolution: Arc<Mutex<Option<(usize, usize)>>>,
+    // The connection and fd of each stream that came from a session of its own, by node id.
+    extra_remotes: HashMap<u64, (Arc<SyncConnection>, OwnedFd)>,
 }
 #[derive(Debug, Clone, Copy)]
 pub struct PwStreamInfo {
@@ -296,6 +298,19 @@ impl PipeWireRecorder {
         // For some reason pipewire blocks on destruction of AppSink if this is not set to true,
         // see: https://gitlab.freedesktop.org/pipewire/pipewire/-/issues/982
         src.set_property("always-copy", &true)?;
+
+        // Without these the session manager links another video source, such as the webcam, when
+        // the shared output goes away (e.g. the portal restarts).
+        let stream_props = gst::structure::Structure::new(
+            "props",
+            &[
+                ("node.dont-fallback", &"true"),
+                ("node.dont-reconnect", &"true"),
+            ],
+        );
+        if let Err(err) = src.set_property("stream-properties", &stream_props) {
+            warn!("Failed to pin the stream to the shared output: {}", err);
+        }
 
         // COSMIC/Wayland fix: insert videoconvert between pipewiresrc and appsink.
         // xdg-desktop-portal-cosmic's modifier negotiation fails when the downstream
@@ -748,6 +763,15 @@ fn streams_from_response(response: OrgFreedesktopPortalRequestResponse) -> Vec<P
                             }
                         }
                     }
+                    // xdg-desktop-portal-hyprland names the output here.
+                    if let Some(origin) = attributes
+                        .get("mapping_id")
+                        .and_then(|v| v.as_str())
+                        .and_then(|name| output_origin(name, &get_displays().displays))
+                    {
+                        info.position = origin;
+                        HAS_POSITION_ATTR.store(true, Ordering::SeqCst);
+                    }
                     Some(info)
                 })
                 .collect::<Vec<PwStreamInfo>>(),
@@ -759,6 +783,8 @@ fn streams_from_response(response: OrgFreedesktopPortalRequestResponse) -> Vec<P
 static mut INIT: bool = false;
 const RESTORE_TOKEN: &str = "restore_token";
 const RESTORE_TOKEN_CONF_KEY: &str = "wayland-restore-token";
+// The outputs (by name) that were there when the extra permissions were given.
+const EXTRA_OUTPUTS_CONF_KEY: &str = "wayland-extra-outputs";
 const PIPEWIRE_DISPLAY_OFFSET_CONF_KEY: &str = "wayland-pipewire-display-offset";
 
 pub fn get_available_cursor_modes() -> Result<u32, dbus::Error> {
@@ -770,6 +796,7 @@ pub fn get_available_cursor_modes() -> Result<u32, dbus::Error> {
 // mostly inspired by https://gitlab.gnome.org/-/snippets/39
 pub fn request_remote_desktop(
     capture_cursor: bool,
+    restore_token_key: &str,
 ) -> ResultType<(
     SyncConnection,
     OwnedFd,
@@ -829,6 +856,7 @@ pub fn request_remote_desktop(
             trace.clone(),
             is_support_restore_token,
             capture_cursor,
+            restore_token_key.to_owned(),
         ),
         trace.clone(),
         PortalStage::CreateSession,
@@ -889,6 +917,7 @@ fn on_create_session_response(
     trace: PortalTrace,
     is_support_restore_token: bool,
     capture_cursor: bool,
+    restore_token_key: String,
 ) -> impl Fn(
     OrgFreedesktopPortalRequestResponse,
     &SyncConnection,
@@ -920,7 +949,7 @@ fn on_create_session_response(
         // See `is_server_running()` to understand the following code.
         if is_server_running() {
             if is_support_restore_token {
-                let restore_token = config::LocalConfig::get_option(RESTORE_TOKEN_CONF_KEY);
+                let restore_token = config::LocalConfig::get_option(&restore_token_key);
                 if !restore_token.is_empty() {
                     args.insert(RESTORE_TOKEN.to_string(), Variant(Box::new(restore_token)));
                 }
@@ -956,6 +985,7 @@ fn on_create_session_response(
                     trace.clone(),
                     ses.clone(),
                     is_support_restore_token,
+                    restore_token_key.clone(),
                 ),
                 trace.clone(),
                 PortalStage::SelectSources,
@@ -984,6 +1014,7 @@ fn on_create_session_response(
                     trace.clone(),
                     ses.clone(),
                     is_support_restore_token,
+                    restore_token_key.clone(),
                 ),
                 trace.clone(),
                 PortalStage::SelectDevices,
@@ -1003,6 +1034,7 @@ fn on_select_devices_response(
     trace: PortalTrace,
     session: dbus::Path<'static>,
     is_support_restore_token: bool,
+    restore_token_key: String,
 ) -> impl Fn(
     OrgFreedesktopPortalRequestResponse,
     &SyncConnection,
@@ -1033,6 +1065,7 @@ fn on_select_devices_response(
                 trace.clone(),
                 session.clone(),
                 is_support_restore_token,
+                restore_token_key.clone(),
             ),
             trace.clone(),
             PortalStage::SelectSources,
@@ -1051,6 +1084,7 @@ fn on_select_sources_response(
     trace: PortalTrace,
     session: dbus::Path<'static>,
     is_support_restore_token: bool,
+    restore_token_key: String,
 ) -> impl Fn(
     OrgFreedesktopPortalRequestResponse,
     &SyncConnection,
@@ -1074,6 +1108,7 @@ fn on_select_sources_response(
                 session.clone(),
                 trace.clone(),
                 is_support_restore_token,
+                restore_token_key.clone(),
             ),
             trace.clone(),
             PortalStage::Start,
@@ -1096,6 +1131,7 @@ fn on_start_response(
     session: dbus::Path<'static>,
     trace: PortalTrace,
     is_support_restore_token: bool,
+    restore_token_key: String,
 ) -> impl Fn(
     OrgFreedesktopPortalRequestResponse,
     &SyncConnection,
@@ -1109,7 +1145,7 @@ fn on_start_response(
                 if let Some(restore_token) = r.results.get(RESTORE_TOKEN) {
                     if let Some(restore_token) = restore_token.as_str() {
                         config::LocalConfig::set_option(
-                            RESTORE_TOKEN_CONF_KEY.to_owned(),
+                            restore_token_key.clone(),
                             restore_token.to_owned(),
                         );
                     }
@@ -1142,17 +1178,25 @@ pub fn get_capturables() -> Result<Vec<PipeWireCapturable>, Box<dyn Error>> {
     };
 
     if rdp_connection.is_none() {
-        let (conn, fd, streams, session, is_support_restore_token) = request_remote_desktop(false)?;
+        let ask = config::LocalConfig::get_option(RESTORE_TOKEN_CONF_KEY).is_empty();
+        if ask {
+            // Clearing the screen selection in the settings only clears the first token.
+            config::LocalConfig::set_option(EXTRA_OUTPUTS_CONF_KEY.to_owned(), "".to_owned());
+        }
+        let (conn, fd, streams, session, is_support_restore_token) =
+            request_remote_desktop(false, RESTORE_TOKEN_CONF_KEY)?;
         let conn = Arc::new(conn);
 
-        let rdp_info = RdpSessionInfo {
+        let mut rdp_info = RdpSessionInfo {
             conn,
             streams,
             fd,
             session,
             is_support_restore_token,
             resolution: Arc::new(Mutex::new(None)),
+            extra_remotes: HashMap::new(),
         };
+        request_extra_outputs(&mut rdp_info, ask);
         *rdp_connection = Some(rdp_info);
     }
 
@@ -1167,14 +1211,100 @@ pub fn get_capturables() -> Result<Vec<PipeWireCapturable>, Box<dyn Error>> {
         .streams
         .iter()
         .map(|s| {
-            PipeWireCapturable::new(
-                rdp_info.conn.clone(),
-                rdp_info.fd.clone(),
-                rdp_info.resolution.clone(),
-                s,
-            )
+            let (conn, fd) = match rdp_info.extra_remotes.get(&s.path) {
+                Some((conn, fd)) => (conn.clone(), fd.clone()),
+                None => (rdp_info.conn.clone(), rdp_info.fd.clone()),
+            };
+            PipeWireCapturable::new(conn, fd, rdp_info.resolution.clone(), s)
         })
         .collect())
+}
+
+// xdg-desktop-portal-hyprland ignores `multiple` and shares one output per session, so the other
+// outputs take a session each. Failing here leaves the outputs granted so far.
+// `ask`: the user has just answered the first picker. Without that only saved permissions are used:
+// this portal delivers no frame of any session while a picker is open, so one that nobody answers
+// would leave an unattended machine without image.
+fn request_extra_outputs(rdp_info: &mut RdpSessionInfo, ask: bool) {
+    if !is_server_running()
+        || !rdp_info.is_support_restore_token
+        || rdp_info.streams.len() != 1
+        || !is_hyprland_portal(&rdp_info.conn)
+    {
+        return;
+    }
+    let displays = get_displays();
+    let outputs = &displays.displays;
+    if outputs.len() < 2 || !is_free_output(rdp_info.streams[0].position, outputs, &[]) {
+        return;
+    }
+    let names = outputs
+        .iter()
+        .map(|o| o.name.as_str())
+        .collect::<Vec<&str>>()
+        .join(";");
+    let keys = (2..=outputs.len()).map(|slot| format!("{}-{}", RESTORE_TOKEN_CONF_KEY, slot));
+    if ask {
+        for key in keys.clone() {
+            config::LocalConfig::set_option(key, "".to_owned());
+        }
+        config::LocalConfig::set_option(EXTRA_OUTPUTS_CONF_KEY.to_owned(), names);
+    } else if config::LocalConfig::get_option(EXTRA_OUTPUTS_CONF_KEY) != names {
+        // A saved permission for an output that is gone would open the picker.
+        return;
+    }
+    for key in keys {
+        if !ask && config::LocalConfig::get_option(&key).is_empty() {
+            break;
+        }
+        let (conn, fd, streams) = match request_remote_desktop(false, &key) {
+            Ok((conn, fd, streams, _, _)) => (conn, fd, streams),
+            Err(err) => {
+                warn!("No permission for another output: {}", err);
+                break;
+            }
+        };
+        match streams.first() {
+            Some(stream) if is_free_output(stream.position, outputs, &rdp_info.streams) => {
+                rdp_info
+                    .extra_remotes
+                    .insert(stream.path, (Arc::new(conn), fd));
+                rdp_info.streams.push(*stream);
+            }
+            _ => {
+                warn!("The selection is not another output, dropped.");
+                config::LocalConfig::set_option(key, "".to_owned());
+                break;
+            }
+        }
+    }
+}
+
+fn is_hyprland_portal(conn: &SyncConnection) -> bool {
+    conn.with_proxy(
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        Duration::from_millis(1000),
+    )
+    .method_call(
+        "org.freedesktop.DBus",
+        "NameHasOwner",
+        ("org.freedesktop.impl.portal.desktop.hyprland",),
+    )
+    .map(|(owned,): (bool,)| owned)
+    .unwrap_or(false)
+}
+
+fn output_origin(name: &str, outputs: &[WaylandDisplayInfo]) -> Option<(i32, i32)> {
+    outputs.iter().find(|o| o.name == name).map(|o| (o.x, o.y))
+}
+
+fn is_free_output(
+    position: (i32, i32),
+    outputs: &[WaylandDisplayInfo],
+    taken: &[PwStreamInfo],
+) -> bool {
+    outputs.iter().any(|o| (o.x, o.y) == position) && taken.iter().all(|s| s.position != position)
 }
 
 // If `is_server_running()` is true, then `screencast_portal::start` is called.
@@ -1612,7 +1742,7 @@ fn fill_multi_matched_positions_cursor(
     // This creates a new remote desktop session for cursor-based position detection.
     // The session is temporary, used only for disambiguation, and is dropped after detection completes.
     let (conn, fd, streams_with_cursor, _session, _is_support_restore_token) =
-        request_remote_desktop(true)?;
+        request_remote_desktop(true, RESTORE_TOKEN_CONF_KEY)?;
     let conn = Arc::new(conn);
 
     let mut matched_indices = Vec::new();
@@ -1817,7 +1947,9 @@ fn sort_streams(
 
 #[cfg(test)]
 mod tests {
-    use super::{corrected_origin, WaylandDisplayInfo};
+    use super::{
+        corrected_origin, is_free_output, output_origin, PwStreamInfo, WaylandDisplayInfo,
+    };
 
     fn output(x: i32, y: i32, mode: (i32, i32)) -> WaylandDisplayInfo {
         WaylandDisplayInfo {
@@ -1830,6 +1962,31 @@ mod tests {
             refresh_rate: 60,
             transform: 0,
         }
+    }
+
+    #[test]
+    fn an_extra_output_is_found_by_name_and_taken_once() {
+        let twins = [
+            WaylandDisplayInfo {
+                name: "DP-3".to_owned(),
+                ..output(0, 0, (1920, 1080))
+            },
+            WaylandDisplayInfo {
+                name: "HDMI-A-1".to_owned(),
+                ..output(1920, 0, (1920, 1080))
+            },
+        ];
+        assert_eq!(output_origin("HDMI-A-1", &twins), Some((1920, 0)));
+        assert_eq!(output_origin("firefox", &twins), None);
+        let first = PwStreamInfo {
+            path: 1,
+            source_type: 1,
+            position: (0, 0),
+            size: (1920, 1080),
+        };
+        assert!(is_free_output((1920, 0), &twins, &[first]));
+        assert!(!is_free_output((0, 0), &twins, &[first]));
+        assert!(!is_free_output((300, 0), &twins, &[first]));
     }
 
     #[test]

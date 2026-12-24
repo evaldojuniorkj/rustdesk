@@ -43,8 +43,19 @@ The support team installs the customer edition on its customers' computers and w
 - **Startup preset.** The startup preset no longer forces the approve mode, which would undo the switch on every launch. Its default, empty, is the value the preset used to force.
 - **Admin rights.** On Windows the installed app runs as a service, so the technician can operate elevated windows (UAC). Changing Segurança on an installed app still asks for admin rights or the unlock PIN.
 
+## Change of 2026-12-24: the password stays out of the installer
+
+- **Why.** The password was in plain text inside the customer binary, so one installer was enough to open every customer.
+- **The build.** `RUSTDESK_SUPPORT_PASSWORD` stays the only setting. `build.rs` derives an ed25519 key pair from it (argon2id, `src/support_key/derive.rs`) and hands only the public key to the compiler. It warns about passwords under 12 characters.
+- **The login.** The customer sends the public key with its challenge (`Hash.support_key`). The technician's app derives the secret key from the typed password and signs the challenge together with the customer's ID (`LoginRequest.support_signature`). The password and its hash are never sent. This replaces `support_password_matches`.
+- **Remembering.** "Remember password" keeps the secret key, encrypted, on the technician's computer and applies to every customer. Configurações → Segurança can forget it.
+- **Compatibility.** Customers with an older installer still take their old password, typed in the same dialog.
+
 ## Known limits
 
-- Anyone holding the installer can extract the password. A leak opens every customer, so a long password is advised.
+- The public key allows guessing passwords offline. Each guess is slow and takes 256 MB of memory, but the password must still be long and random.
+- The support password works by ID on our own server. It is not sent to an IP address or to `id@server`, whose identity cannot be verified.
+- The password in use before this change was kept (user's decision), although older installers carry it in plain text.
+- Whoever knows the password keeps access until customers get an installer with a new one.
 - The connection window still appears on every connection; it closes by itself once the password is accepted.
 - Customers who already installed need the new installer.

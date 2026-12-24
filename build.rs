@@ -90,8 +90,36 @@ fn install_android_deps() {
     println!("cargo:rustc-link-lib=OpenSLES");
 }
 
+#[path = "src/support_key/derive.rs"]
+mod support_key_derive;
+
+// Only the public key reaches the binary, so extracting it from the installer does not reveal the
+// support password.
+fn support_public_key() {
+    println!("cargo:rerun-if-env-changed=RUSTDESK_SUPPORT_PASSWORD");
+    println!("cargo:rerun-if-changed=src/support_key/derive.rs");
+    let password = std::env::var("RUSTDESK_SUPPORT_PASSWORD").unwrap_or_default();
+    let password = password.trim();
+    if password.is_empty() {
+        return;
+    }
+    if password.chars().count() < 12 {
+        println!("cargo:warning=RUSTDESK_SUPPORT_PASSWORD is short: it can be guessed from the installer");
+    }
+    let (public, _) =
+        support_key_derive::key_pair(password).expect("failed to derive the support key");
+    println!(
+        "cargo:rustc-env=RUSTDESK_SUPPORT_PUBLIC_KEY={}",
+        hbb_common::sodiumoxide::base64::encode(
+            public,
+            hbb_common::sodiumoxide::base64::Variant::Original
+        )
+    );
+}
+
 fn main() {
     hbb_common::gen_version();
+    support_public_key();
     install_android_deps();
     #[cfg(all(windows, feature = "inline"))]
     build_manifest();

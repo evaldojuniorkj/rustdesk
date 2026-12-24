@@ -552,6 +552,7 @@ impl Connection {
         let hash = Hash {
             salt,
             challenge: Config::get_auto_password(6),
+            support_key: crate::support_key::offered_key().into(),
             ..Default::default()
         };
         let (tx_from_cm_holder, mut rx_from_cm) = mpsc::unbounded_channel::<ipc::Data>();
@@ -2697,15 +2698,21 @@ impl Connection {
         }
         // Customer builds can bake in one support password that works next to the local one.
         if (password::permanent_enabled() || allow_permanent_password)
-            && support_password_matches(option_env!("RUSTDESK_SUPPORT_PASSWORD"), |p| {
-                self.validate_password_plain(p)
-            })
+            && self.is_support_login()
         {
             log::info!("Support password accepted");
             self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::PermanentPassword);
             return true;
         }
         false
+    }
+
+    fn is_support_login(&self) -> bool {
+        crate::support_key::verify_login(
+            &Config::get_id(),
+            &self.hash,
+            &self.lr.support_signature,
+        )
     }
 
     fn is_recent_session(&mut self, tfa: bool) -> bool {
@@ -3087,7 +3094,7 @@ impl Connection {
             if (password::approve_mode() == ApproveMode::Click && !allow_logon_screen_password)
                 || password::approve_mode() == ApproveMode::Both
                     && !password::has_valid_password()
-                    && !(password::permanent_enabled() && support_password_configured())
+                    && self.hash.support_key.is_empty()
             {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 if should_use_terminal_os_login_scope(self.terminal, &lr.os_login.username) {
@@ -3109,7 +3116,7 @@ impl Connection {
                     return false;
                 }
                 self.try_start_cm(lr.my_id.clone(), lr.my_name.clone(), self.authorized);
-            } else if lr.password.is_empty() {
+            } else if lr.password.is_empty() && !self.is_support_login() {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 if should_use_terminal_os_login_scope(self.terminal, &lr.os_login.username) {
                     if let Some(keep_alive) = self.prepare_terminal_login_for_authorization().await
@@ -7356,15 +7363,6 @@ fn ip_whitelist_entries(option: &str) -> Vec<String> {
         .collect()
 }
 
-fn support_password_matches(support: Option<&str>, matches: impl Fn(&str) -> bool) -> bool {
-    support.is_some_and(|password| !password.is_empty() && matches(password))
-}
-
-// Without a local password the peer would only be told to wait for a click.
-fn support_password_configured() -> bool {
-    support_password_matches(option_env!("RUSTDESK_SUPPORT_PASSWORD"), |_| true)
-}
-
 #[cfg(test)]
 mod test {
     #[allow(unused)]
@@ -7376,15 +7374,6 @@ mod test {
 
     fn unauthorized_count() -> usize {
         UNAUTHORIZED_CONNS.lock().unwrap().len()
-    }
-
-    #[test]
-    fn test_support_password_needs_a_non_empty_build_value() {
-        let matches = |p: &str| p == "senha-do-suporte";
-        assert!(support_password_matches(Some("senha-do-suporte"), matches));
-        assert!(!support_password_matches(Some("outra"), matches));
-        assert!(!support_password_matches(Some(""), |_| true));
-        assert!(!support_password_matches(None, |_| true));
     }
 
     #[test]

@@ -2807,9 +2807,9 @@ pub fn main_get_common(key: String) -> String {
     } else if key == "local-permanent-password-set" {
         return ui_interface::is_local_permanent_password_set().to_string();
     } else if key == "support-password-set" {
-        return option_env!("RUSTDESK_SUPPORT_PASSWORD")
-            .is_some_and(|p| !p.is_empty())
-            .to_string();
+        return crate::support_key::is_configured().to_string();
+    } else if key == "support-password-remembered" {
+        return crate::support_key::is_remembered().to_string();
     } else {
         if key.starts_with("download-data-") {
             let id = key.replace("download-data-", "");
@@ -2878,6 +2878,10 @@ fn verified_update_artifact_for_release_page_url(
 }
 
 pub fn main_set_common(_key: String, _value: String) {
+    if _key == "forget-support-password" {
+        crate::support_key::forget();
+        return;
+    }
     #[cfg(target_os = "windows")]
     if _key == "install-printer" && crate::platform::is_win_10_or_greater() {
         std::thread::spawn(move || {

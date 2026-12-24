@@ -2836,6 +2836,7 @@ pub struct LoginConfigHandler {
     pub is_terminal_admin: bool,
     hash: Hash,
     password: Vec<u8>, // remember password for reconnect
+    support_secret: Option<hbb_common::sodiumoxide::crypto::sign::SecretKey>, // same, for the support password
     pub remember: bool,
     login_method: login_method::LoginMethod,
     config: PeerConfig,
@@ -4762,6 +4763,17 @@ pub async fn handle_hash(
         return true;
     }
 
+    if !request_approval {
+        match send_support_login(&lc, String::new(), String::new(), trust, peer).await {
+            Ok(true) => return true,
+            Ok(false) => {}
+            Err(error) => {
+                interface.on_error(&error.to_string());
+                return false;
+            }
+        }
+    }
+
     let password = if password.is_empty() {
         // login without password, the remote side can click accept
         if !request_approval {
@@ -4851,6 +4863,57 @@ async fn send_login(
     peer.send(&msg_out).await
 }
 
+/// Logs in with the support password, typed in this session or remembered; see
+/// [`crate::support_key`]. Returns false when this peer does not take it.
+async fn send_support_login(
+    lc: &Arc<RwLock<LoginConfigHandler>>,
+    os_username: String,
+    os_password: String,
+    trust: &mut crate::trusted_devices::client::Session,
+    peer: &mut Stream,
+) -> ResultType<bool> {
+    let mut msg_out = {
+        let lc = lc.read().unwrap();
+        let Some(signature) = crate::support_key::sign_login(
+            &lc.id,
+            &lc.hash,
+            peer.is_secured(),
+            lc.support_secret.as_ref(),
+        ) else {
+            return Ok(false);
+        };
+        let mut msg_out = lc.create_login_msg(os_username, os_password, Vec::new());
+        if let Some(message::Union::LoginRequest(lr)) = msg_out.union.as_mut() {
+            lr.support_signature = signature.into();
+        }
+        msg_out
+    };
+    msg_out = trust.login(msg_out).await?;
+    peer.send(&msg_out).await?;
+    Ok(true)
+}
+
+/// Keeps the support password for this session, and for the next ones when asked to remember it.
+async fn take_support_password(
+    lc: &Arc<RwLock<LoginConfigHandler>>,
+    password: &str,
+    remember: bool,
+) -> bool {
+    let hash = lc.read().unwrap().hash.clone();
+    let Some(secret) = crate::support_key::secret_from_password(&hash, password).await else {
+        return false;
+    };
+    if remember {
+        if let Err(error) = crate::support_key::remember(&secret) {
+            log::error!("Failed to remember the support password: {error}");
+        }
+    }
+    let mut lc = lc.write().unwrap();
+    lc.password.clear();
+    lc.support_secret = Some(secret);
+    true
+}
+
 /// Handle login request made from ui.
 ///
 /// # Arguments
@@ -4870,6 +4933,11 @@ pub async fn handle_login_from_ui(
     trust: &mut crate::trusted_devices::client::Session,
     peer: &mut Stream,
 ) -> ResultType<()> {
+    if (password.is_empty() || take_support_password(&lc, &password, remember).await)
+        && send_support_login(&lc, os_username.clone(), os_password.clone(), trust, peer).await?
+    {
+        return Ok(());
+    }
     let mut hash_password = if password.is_empty() {
         let mut password2 = lc.read().unwrap().password.clone();
         if password2.is_empty() {

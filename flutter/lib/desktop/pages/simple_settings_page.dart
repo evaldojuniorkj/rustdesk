@@ -36,6 +36,7 @@ class _SimpleSettingsViewState extends State<SimpleSettingsView> {
   var _locked = bind.mainIsInstalled();
   var _unattended = false;
   var _support = false;
+  var _supportRemembered = false;
   late final _langs = bind.mainGetLangs();
   late final _version = bind.mainGetVersion();
 
@@ -54,7 +55,14 @@ class _SimpleSettingsViewState extends State<SimpleSettingsView> {
 
   Future<void> _loadSupport() async {
     final set = await bind.mainGetCommon(key: 'support-password-set') == 'true';
-    if (mounted) setState(() => _support = set);
+    final remembered =
+        await bind.mainGetCommon(key: 'support-password-remembered') == 'true';
+    if (mounted) {
+      setState(() {
+        _support = set;
+        _supportRemembered = remembered;
+      });
+    }
   }
 
   @override
@@ -261,6 +269,22 @@ class _SimpleSettingsViewState extends State<SimpleSettingsView> {
             ]),
           ),
       ]),
+      if (_supportRemembered)
+        _card([
+          ListTile(
+            title: const Text('Senha do suporte lembrada'),
+            subtitle: const Text(
+                'Este computador entra nos clientes sem pedir a senha do suporte.'),
+            trailing: TextButton(
+              onPressed: () async {
+                await bind.mainSetCommon(
+                    key: 'forget-support-password', value: '');
+                _loadSupport();
+              },
+              child: const Text('Esquecer'),
+            ),
+          ),
+        ]),
       const Padding(
         padding: EdgeInsets.only(bottom: 8),
         child: Text('Quem acessar este computador pode',

@@ -10,6 +10,7 @@ class _Binding extends Fake implements RustdeskImpl {
   final localOptions = <String, String>{};
   bool permanentPasswordSet = false;
   bool supportPasswordSet = false;
+  bool supportPasswordRemembered = false;
   final options = <String, String>{
     'custom-rendezvous-server': 'id.exemplo.com.br:21116',
     'relay-server': 'relay.exemplo.com.br:21117',
@@ -20,8 +21,15 @@ class _Binding extends Fake implements RustdeskImpl {
       switch (key) {
         'permanent-password-set' => '$permanentPasswordSet',
         'support-password-set' => '$supportPasswordSet',
+        'support-password-remembered' => '$supportPasswordRemembered',
         _ => '',
       };
+
+  @override
+  Future<void> mainSetCommon(
+      {required String key, required String value, dynamic hint}) async {
+    if (key == 'forget-support-password') supportPasswordRemembered = false;
+  }
 
   @override
   String mainGetOptionSync({required String key, dynamic hint}) =>
@@ -159,6 +167,18 @@ void main() {
     expect(binding.options['approve-mode'], 'click');
     expect(switchValue(tester, 'Acesso não supervisionado'), isFalse);
     expect(find.text('Criar senha'), findsNothing);
+  });
+
+  testWidgets('a senha do suporte lembrada pode ser esquecida', (tester) async {
+    await openTab(tester, 'Segurança');
+    expect(find.text('Senha do suporte lembrada'), findsNothing);
+
+    binding.supportPasswordRemembered = true;
+    addTearDown(() => binding.supportPasswordRemembered = false);
+    await openTab(tester, 'Segurança');
+    await tester.tap(find.text('Esquecer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Senha do suporte lembrada'), findsNothing);
   });
 
   testWidgets('desligar uma permissão grava a opção do RustDesk',

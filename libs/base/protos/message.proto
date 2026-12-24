@@ -86,6 +86,8 @@ message LoginRequest {
   string avatar = 17;
   bytes trusted_device_v2_token = 18;
   bool trusted_device_v2_supported = 19;
+  // Start X only; the high number stays clear of upstream fields.
+  bytes support_signature = 1000;
 }
 
 message Terminal {
@@ -333,6 +335,8 @@ message CursorPosition {
 message Hash {
   string salt = 1;
   string challenge = 2;
+  // Start X only: public key of the support password this computer takes.
+  bytes support_key = 1000;
 }
 
 enum ClipboardFormat {

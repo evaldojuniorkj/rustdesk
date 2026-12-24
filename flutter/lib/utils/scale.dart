@@ -32,3 +32,21 @@ Future<double> getSessionCustomScale(UuidValue sessionId) async {
   final p = await getSessionCustomScalePercent(sessionId);
   return percentToScale(p);
 }
+
+/// A computer opened before "adaptive" became the technician default has
+/// "original" saved, and that wins over the default. Switch it once; whatever
+/// is chosen for that computer afterwards stays.
+Future<void> adoptAdaptiveViewStyleOnce(UuidValue sessionId) async {
+  const key = 'startx-view-style-adopted';
+  if (await bind.sessionGetFlutterOption(sessionId: sessionId, k: key) == 'Y' ||
+      bind.mainGetUserDefaultOption(key: kOptionViewStyle) !=
+          kRemoteViewStyleAdaptive) {
+    return;
+  }
+  if (await bind.sessionGetViewStyle(sessionId: sessionId) ==
+      kRemoteViewStyleOriginal) {
+    await bind.sessionSetViewStyle(
+        sessionId: sessionId, value: kRemoteViewStyleAdaptive);
+  }
+  await bind.sessionSetFlutterOption(sessionId: sessionId, k: key, v: 'Y');
+}

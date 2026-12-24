@@ -4376,6 +4376,9 @@ class FFI {
       ffiModel.resetRestartReconnectState();
       dialogManager.dismissAll();
       try {
+        if (kStartXDevEdition == 'technician') {
+          await adoptAdaptiveViewStyleOnce(sessionId);
+        }
         await canvasModel.updateViewStyle();
         await canvasModel.updateScrollStyle();
         await canvasModel.initializeEdgeScrollEdgeThickness();

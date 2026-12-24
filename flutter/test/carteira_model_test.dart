@@ -249,6 +249,20 @@ void main() {
       }, () => server);
     });
 
+    test('atualizar durante outra atualização não mostra erro', () async {
+      final m = CarteiraModel(null);
+      await http.runWithClient(() async {
+        await m.signIn('ana', 'segredo');
+        final running = m.refreshRemote();
+        await m.refreshRemote();
+        expect(m.syncError.value, isNull);
+        await running;
+        expect(m.syncError.value, isNull);
+      }, () => MockClient((req) async => req.url.path == '/suporte/entrar'
+          ? _login
+          : _json({'revisao': 1, 'dispositivos': []})));
+    });
+
     test('token recusado pelo servidor sai da conta', () async {
       binding.slowWrites = true;
       binding.options[kOptionCarteiraSession] =

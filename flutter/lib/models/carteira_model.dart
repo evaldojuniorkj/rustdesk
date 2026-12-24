@@ -148,7 +148,9 @@ class CarteiraModel {
 
   Future<void> refreshRemote() async {
     final token = _token;
-    if (token == null) return;
+    // The sync under way already brings the same data; an error line here would
+    // push the list down and move the rows under the mouse.
+    if (token == null || syncing.value) return;
     await _runSync(() async {
       _applyRemote(await _request('GET', '/suporte/carteira', token: token));
     });

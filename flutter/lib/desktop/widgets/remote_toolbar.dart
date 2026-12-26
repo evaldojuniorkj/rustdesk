@@ -449,6 +449,9 @@ class RemoteToolbar extends StatefulWidget {
   final Function(int) onEnterOrLeaveImageCleaner;
   final Function(VoidCallback) setRemoteState;
 
+  /// A fixed strip outside the image instead of the floating toolbar.
+  final bool docked;
+
   RemoteToolbar({
     Key? key,
     required this.id,
@@ -457,6 +460,7 @@ class RemoteToolbar extends StatefulWidget {
     required this.onEnterOrLeaveImageSetter,
     required this.onEnterOrLeaveImageCleaner,
     required this.setRemoteState,
+    this.docked = false,
   }) : super(key: key);
 
   @override
@@ -688,6 +692,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.docked) return _buildToolbar(context, _ToolbarEdge.top, true);
     return Obx(() {
       // Wait for initialization to complete to prevent flickering
       if (!widget.state.initialized.value ||
@@ -807,7 +812,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
   Widget _buildToolbar(
       BuildContext context, _ToolbarEdge edge, bool isHorizontal) {
     final List<Widget> toolbarItems = [];
-    toolbarItems.add(_PinMenu(state: widget.state));
+    if (!widget.docked) toolbarItems.add(_PinMenu(state: widget.state));
     toolbarItems.add(Obx(() {
       final privacyModeState = PrivacyModeState.find(widget.id);
       if ((privacyModeState.isEmpty ||
@@ -867,7 +872,36 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       toolbarItems.add(_VoiceCallMenu(id: widget.id, ffi: widget.ffi));
     }
     if (!isWeb) toolbarItems.add(_RecordMenu());
+    if (widget.docked) {
+      toolbarItems.add(_IconMenuButton(
+        icon: const Icon(Icons.fullscreen, color: Colors.white, size: 22),
+        tooltip: 'Fullscreen',
+        onPressed: () => _setFullscreen(true),
+        color: _ToolbarTheme.blueColor,
+        hoverColor: _ToolbarTheme.hoverBlueColor,
+      ));
+    }
     toolbarItems.add(_CloseMenu(id: widget.id, ffi: widget.ffi));
+    if (widget.docked) {
+      return Material(
+        color: Theme.of(context).brightness == Brightness.dark
+            ? MyTheme.brandDark
+            : MyTheme.brandBg,
+        child: SizedBox(
+          height: kRemoteToolbarDockHeight,
+          child: Center(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Theme(
+                data: themeData(),
+                child: Row(
+                    mainAxisSize: MainAxisSize.min, children: toolbarItems),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     final toolbarBorderRadius = BorderRadius.all(Radius.circular(4.0));
     // innerAxis: how the toolbar icons themselves flow.
     // outerAxis: how the toolbar block and the handle stack against each other
@@ -942,8 +976,9 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         elevation: MaterialStatePropertyAll(0),
         shape: MaterialStatePropertyAll(BeveledRectangleBorder()),
       ).copyWith(
-              backgroundColor:
-                  Theme.of(context).menuBarTheme.style?.backgroundColor)),
+              backgroundColor: widget.docked
+                  ? const MaterialStatePropertyAll(Colors.transparent)
+                  : Theme.of(context).menuBarTheme.style?.backgroundColor)),
     );
   }
 }
@@ -1564,7 +1599,8 @@ class ScreenAdjustor {
         horizontalEdges = CanvasModel.leftToEdge + CanvasModel.rightToEdge;
         verticalEdges = CanvasModel.topToEdge + CanvasModel.bottomToEdge;
       }
-      verticalEdges += canvasModel.monitorTabsHeight;
+      verticalEdges +=
+          canvasModel.monitorTabsHeight + canvasModel.toolbarDockHeight;
       final width = (canvasModel.getDisplayWidth() * canvasModel.scale +
                   horizontalEdges) *
               scale +

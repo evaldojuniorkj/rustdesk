@@ -2377,12 +2377,38 @@ class CanvasModel with ChangeNotifier {
         : 0;
   }
 
+  /// The session's "hide toolbar" switch, set by the page that owns it.
+  RxBool? toolbarHidden;
+
+  /// The technician's toolbar has a strip of its own above the image, except in
+  /// fullscreen, where it floats over the image.
+  bool get docksToolbar {
+    final ffi = parent.target;
+    return ffi != null &&
+        usesRemoteMonitorTabs(ffi.connType) &&
+        stateGlobal.fullscreen.isFalse;
+  }
+
+  double get toolbarDockHeight {
+    final ffi = parent.target;
+    return docksToolbar &&
+            ffi!.ffiModel.pi.isSet.value &&
+            !ffi.inputModel.relativeMouseMode.value &&
+            toolbarHidden?.value != true
+        ? kRemoteToolbarDockHeight
+        : 0;
+  }
+
   Size getSize() {
     final mediaData = MediaQueryData.fromView(ui.window);
     final size = mediaData.size;
     // If minimized, w or h may be negative here.
     double w = size.width - leftToEdge - rightToEdge;
-    double h = size.height - topToEdge - bottomToEdge - monitorTabsHeight;
+    double h = size.height -
+        topToEdge -
+        bottomToEdge -
+        monitorTabsHeight -
+        toolbarDockHeight;
     if (isMobile) {
       // Account for horizontal safe area insets on both orientations.
       w = w - mediaData.padding.left - mediaData.padding.right;

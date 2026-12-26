@@ -15,6 +15,7 @@ const int kMainWindowId = 0;
 
 const kAllDisplayValue = -1;
 const kRemoteMonitorTabsHeight = 36.0;
+const kRemoteToolbarDockHeight = 44.0;
 
 const kKeyLegacyMode = 'legacy';
 const kKeyMapMode = 'map';

@@ -182,6 +182,7 @@ class _RemotePageState extends State<RemotePage>
       }
     });
     _ffi.canvasModel.initializeEdgeScrollFallback(this);
+    _ffi.canvasModel.toolbarHidden = widget.toolbarState.hide;
     _ffi.start(
       widget.id,
       password: widget.password,
@@ -715,7 +716,8 @@ class _RemotePageState extends State<RemotePage>
       );
 
   Widget buildBody(BuildContext context) {
-    remoteToolbar(BuildContext context) => RemoteToolbar(
+    remoteToolbar(BuildContext context, {bool docked = false}) => RemoteToolbar(
+          docked: docked,
           id: widget.id,
           ffi: _ffi,
           state: widget.toolbarState,
@@ -789,7 +791,8 @@ class _RemotePageState extends State<RemotePage>
               // Use Overlay to enable rebuild every time on menu button click.
               // Hide toolbar when relative mouse mode is active to prevent
               // cursor from escaping to toolbar area.
-              Obx(() => _ffi.inputModel.relativeMouseMode.value
+              Obx(() => _ffi.inputModel.relativeMouseMode.value ||
+                      _ffi.canvasModel.docksToolbar
                   ? const Offstage()
                   : _ffi.ffiModel.pi.isSet.isTrue
                       ? Overlay(initialEntries: [
@@ -803,6 +806,9 @@ class _RemotePageState extends State<RemotePage>
       );
       if (!usesRemoteMonitorTabs(_ffi.connType)) return viewer;
       return Column(children: [
+        Obx(() => _ffi.canvasModel.toolbarDockHeight == 0
+            ? const SizedBox.shrink()
+            : remoteToolbar(context, docked: true)),
         Expanded(child: viewer),
         Obx(() {
           final pi = _ffi.ffiModel.pi;
